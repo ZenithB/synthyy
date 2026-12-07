@@ -90,6 +90,13 @@ scripts/release-macos.sh --unsigned
 Gatekeeper will refuse to open that DMG's app on another machine
 (right-click → Open, or `xattr -dr com.apple.quarantine Synthyy.app`).
 
+CI build (no Mac needed): `.github/workflows/macos-app.yml` builds the same
+universal DMG on every app push (or Actions → macos-app → Run workflow) and
+attaches it to the run as the `synthyy-macos-app` artifact. It is ad-hoc
+signed (identity `-`, entitlements kept) but not notarized, so the first
+launch needs right-click → Open, or System Settings → Privacy & Security →
+Open Anyway.
+
 ### If notarization fails
 
 Tauri prints the submission ID. Get the log with

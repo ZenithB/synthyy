@@ -1,0 +1,83 @@
+# Builds the macOS app (universal: Apple Silicon + Intel) on GitHub's Mac
+# machines and attaches the DMG to the run as a downloadable artifact — no
+# local Mac toolchain needed. Runs on every push that changes the app and on
+# demand (Actions tab -> macos-app -> Run workflow). Mirrors
+# windows-installer.yml. Tagged, notarized releases still go through
+# desktop-release.yml.
+#
+# The app is AD-HOC signed (identity "-"): Apple Silicon refuses to run
+# completely unsigned code, and ad-hoc keeps Entitlements.plist (microphone /
+# audio input under the hardened runtime). It is not notarized, so the first
+# launch of a downloaded copy needs right-click > Open (see docs/RELEASE.md).
+name: macos-app
+
+on:
+  push:
+    paths:
+      - ".github/workflows/macos-app.yml"
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "crates/**"
+      - "src-tauri/**"
+      - "package.json"
+      - "package-lock.json"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  app:
+    name: macOS app (universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # version comes from rust-toolchain.toml (keep the two in step)
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - run: npm ci
+
+      - name: Build universal app + DMG (ad-hoc signed)
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+
+      - name: Check the result
+        run: |
+          set -euo pipefail
+          B=target/universal-apple-darwin/release/bundle
+          APP="$(ls -d "$B"/macos/*.app | head -1)"
+          DMG="$(ls "$B"/dmg/*.dmg | head -1)"
+          BIN="$APP/Contents/MacOS/$(defaults read "$PWD/$APP/Contents/Info" CFBundleExecutable)"
+          echo "architectures: $(lipo -archs "$BIN")"
+          lipo -archs "$BIN" | grep -q arm64
+          lipo -archs "$BIN" | grep -q x86_64
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d --entitlements - "$APP" | grep -q audio-input
+          echo "### Synthyy for Mac: $(basename "$DMG") (universal, ad-hoc signed), $(du -h "$DMG" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthyy-macos-app
+          path: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
