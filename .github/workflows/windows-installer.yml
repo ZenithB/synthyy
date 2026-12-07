@@ -51,7 +51,12 @@ jobs:
 
       - run: npm ci
 
-      # ASIO build: asio-sys downloads the Steinberg SDK and needs libclang
+      - name: Fetch ASIO SDK
+        id: asiosdk
+        continue-on-error: true
+        uses: ./.github/actions/asio-sdk
+
+      # ASIO build: asio-sys builds against that SDK and needs libclang
       # (LLVM is preinstalled on the runner image).
       - name: Build installer with ASIO
         id: asio

@@ -1,0 +1,33 @@
+# Fetch the Steinberg ASIO SDK and point asio-sys at it (CPAL_ASIO_DIR).
+#
+# asio-sys can download the SDK itself, but it then renames the FIRST folder
+# in %TEMP% whose name starts with "asio" and assumes that is the SDK root —
+# which broke when the SDK zip layout changed (missing host/, common/). Here
+# the zip is extracted into its own folder and the root is found by content:
+# the directory that holds both common/asio.h and host/pc. The SDK is
+# downloaded at build time only and never committed or redistributed.
+name: ASIO SDK
+description: Download the Steinberg ASIO SDK and set CPAL_ASIO_DIR
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $dest = Join-Path $env:RUNNER_TEMP 'asio-sdk-src'
+        $zip = Join-Path $env:RUNNER_TEMP 'asio-sdk.zip'
+        if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+        for ($i = 1; $i -le 4; $i++) {
+          try { Invoke-WebRequest -Uri 'https://www.steinberg.net/asiosdk' -OutFile $zip -UseBasicParsing; break }
+          catch { if ($i -eq 4) { throw }; Start-Sleep -Seconds (2 * $i) }
+        }
+        Expand-Archive -Path $zip -DestinationPath $dest -Force
+        Write-Host "ASIO SDK zip layout (top 3 levels):"
+        Get-ChildItem $dest -Recurse -Depth 2 | ForEach-Object { '  ' + $_.FullName.Substring($dest.Length) }
+        $asioH = Get-ChildItem $dest -Recurse -Filter 'asio.h' |
+          Where-Object { $_.Directory.Name -eq 'common' -and (Test-Path (Join-Path $_.Directory.Parent.FullName 'host\pc')) } |
+          Select-Object -First 1
+        if (-not $asioH) { throw 'ASIO SDK: no folder with common\asio.h and host\pc found (layout printed above)' }
+        $root = $asioH.Directory.Parent.FullName
+        Write-Host "CPAL_ASIO_DIR = $root"
+        "CPAL_ASIO_DIR=$root" >> $env:GITHUB_ENV

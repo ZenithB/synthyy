@@ -146,6 +146,9 @@ jobs:
           '{"bundle":{"windows":{"certificateThumbprint":"' + $cert.Thumbprint + '"}}}' | Out-File -Encoding ascii -NoNewline (Join-Path $env:RUNNER_TEMP "sign.json")
           "TAURI_SIGN_CONFIG=" + (Join-Path $env:RUNNER_TEMP "sign.json") >> $env:GITHUB_ENV
 
+      - name: Fetch ASIO SDK
+        uses: ./.github/actions/asio-sdk
+
       - name: Build and publish
         uses: tauri-apps/tauri-action@v0
         env:
