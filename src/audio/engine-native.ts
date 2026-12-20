@@ -759,7 +759,7 @@ class NativeEngine implements EngineApi {
   async grabTap(target: string): Promise<GrabWindow | null> {
     if (!this.started) return null
     try {
-      const g = await nativeIo.grab(target)
+      const g = target === 'input' ? await nativeIo.grabInput() : await nativeIo.grab(target)
       if (!g || !g.frames) return null
       return {
         channels: [b64ToF32(g.l_b64), b64ToF32(g.r_b64)],

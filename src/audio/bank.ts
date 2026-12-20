@@ -16,7 +16,7 @@ import {
   addGeneratedSample, pcmToWavBytes, getSampleBuffer, listSamples, deleteSample,
   renameSampleFolder, libReady,
 } from './samples'
-import { findHit, barWindow, trimSilence, detectPitch, noteLabel, Pcm } from './grabdsp'
+import { findHit, barWindow, trimSilence, detectPitch, noteLabel, normalize, Pcm } from './grabdsp'
 import { exportProject, barTicks, trackById } from '../state/doc'
 import { setUI, toast } from '../state/store'
 
@@ -199,7 +199,42 @@ export function setGrabMode(m: GrabMode) { try { localStorage.setItem(MODE_KEY, 
 
 function targetName(target: string) {
   if (target === 'master') return 'Master'
+  if (target === 'input') return 'Outside'
   return (trackById(target)?.get('name') as string | undefined) ?? 'Track'
+}
+
+/**
+ * Grab Note: re-render one note of a track through the whole mix (devices,
+ * buses, sends, master) with nothing else playing, trim it, and put it in
+ * the current bank. Clean even when the track was buried in the song.
+ */
+export async function grabNote(trackId: string, pitch: number, vel = 1, holdSec = 0.25): Promise<boolean> {
+  if (grabbing) return false
+  grabbing = true
+  try {
+    toast('Rendering the note through the mix…')
+    const { renderNoteThroughMix } = await import('./render')
+    const raw = await renderNoteThroughMix(trackId, pitch, vel, holdSec)
+    const t = raw && trimSilence(raw)
+    if (!t) { toast('That note is silent — nothing to grab'); return false }
+    normalize(t.channels)
+    const tr = trackById(trackId)
+    const src = (tr?.get('name') as string | undefined) ?? 'Track'
+    const isDrum = tr?.get('kind') === 'drum'
+    const note = noteLabel(440 * Math.pow(2, (pitch - 69) / 12))
+    const label = isDrum ? `${src} pad ${pitch + 1}` : `${src} ${note?.name ?? pitch}`
+    const res = await putInBank(t, label)
+    if (!res) return false
+    setUI({ bankOpen: true, bankSel: res.slot })
+    toast(`Grabbed “${label}” (through the mix) → ${res.bank.name} · slot ${res.slot + 1}`)
+    return true
+  } catch (e) {
+    console.error(e)
+    toast('Could not render that note')
+    return false
+  } finally {
+    grabbing = false
+  }
 }
 
 let grabbing = false

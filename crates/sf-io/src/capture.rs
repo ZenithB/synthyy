@@ -89,6 +89,18 @@ pub struct Tap {
     /// Ring overflow events (writer fell behind by > RING_SECONDS).
     pub drops: AtomicU64,
     inner: Mutex<TapInner>,
+    /// Rolling history of the newest frames (first two kept channels), for
+    /// Grab on an input. Off (None) until [`Tap::enable_history`]; kept by
+    /// the WRITER thread, so the audio callback is untouched.
+    history: Mutex<Option<History>>,
+}
+
+/// Stereo ring of the newest `l.len()` frames.
+struct History {
+    l: Vec<f32>,
+    r: Vec<f32>,
+    w: usize,
+    filled: usize,
 }
 
 /// A finished capture.
@@ -123,7 +135,46 @@ impl Tap {
                 start_anchor: None,
                 start_frame_other: 0,
             }),
+            history: Mutex::new(None),
         })
+    }
+
+    /// Start keeping the newest `seconds` of audio (Grab on this input).
+    pub fn enable_history(&self, seconds: f32) {
+        let n = ((self.sample_rate as f32 * seconds.max(0.1)) as usize).max(128);
+        let mut h = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        if h.as_ref().map(|x| x.l.len()) != Some(n) {
+            *h = Some(History { l: vec![0.0; n], r: vec![0.0; n], w: 0, filled: 0 });
+        }
+    }
+
+    /// The history, oldest frame first (empty when not enabled).
+    pub fn history(&self) -> (Vec<f32>, Vec<f32>) {
+        let h = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(h) = h.as_ref() else { return (Vec::new(), Vec::new()) };
+        let n = h.l.len();
+        let start = if h.filled == n { h.w } else { 0 };
+        let mut l = Vec::with_capacity(h.filled);
+        let mut r = Vec::with_capacity(h.filled);
+        for k in 0..h.filled {
+            let i = (start + k) % n;
+            l.push(h.l[i]);
+            r.push(h.r[i]);
+        }
+        (l, r)
+    }
+
+    fn feed_history(&self, interleaved: &[f32]) {
+        let ch = self.channels;
+        let mut g = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(h) = g.as_mut() else { return };
+        let n = h.l.len();
+        for f in interleaved.chunks_exact(ch) {
+            h.l[h.w] = f[0];
+            h.r[h.w] = if ch > 1 { f[1] } else { f[0] };
+            h.w = if h.w + 1 == n { 0 } else { h.w + 1 };
+            h.filled = (h.filled + 1).min(n);
+        }
     }
 
     pub fn channels(&self) -> usize {
@@ -255,6 +306,7 @@ impl Tap {
     /// WRITER THREAD: consume `interleaved` (whole frames, `channels` wide) in
     /// stream order. Frames inside `[start, end)` are appended to the take.
     pub fn ingest(&self, interleaved: &[f32]) {
+        self.feed_history(interleaved);
         let ch = self.channels;
         let frames = interleaved.len() / ch;
         let mut i = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -397,6 +449,31 @@ pub fn find_delay(signal: &[f32], template: &[f32], min_corr: f32) -> Option<usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_keeps_the_newest_frames_whether_armed_or_not() {
+        let tap = Tap::new(2, 1000); // 0.2 s of history = 200 frames
+        assert_eq!(tap.history().0.len(), 0, "off until enabled");
+        tap.enable_history(0.2);
+        // 500 frames, interleaved L = k, R = -k (never armed)
+        let mut buf = Vec::new();
+        for k in 0..500 {
+            buf.push(k as f32);
+            buf.push(-(k as f32));
+        }
+        tap.ingest(&buf[..60]);
+        tap.ingest(&buf[60..]);
+        let (l, r) = tap.history();
+        assert_eq!(l.len(), 200);
+        assert_eq!(l[0], 300.0);
+        assert_eq!(l[199], 499.0);
+        assert_eq!(r[199], -499.0);
+        // mono input mirrors to both sides
+        let mono = Tap::new(1, 1000);
+        mono.enable_history(0.2);
+        mono.ingest(&[0.5, 0.25]);
+        assert_eq!(mono.history(), (vec![0.5, 0.25], vec![0.5, 0.25]));
+    }
 
     /// REGRESSION: "Record Output" captured nothing.
     ///

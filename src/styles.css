@@ -909,3 +909,24 @@ body.drag-audio::after {
 .kb-snaps { display: inline-flex; gap: 3px; }
 .kb-snap { width: 24px; height: 22px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg0); color: var(--dim); font-size: 11px; font-weight: 700; cursor: pointer; }
 .kb-snap.full { color: var(--accent); border-color: var(--accent); }
+.bank-outside { display: flex; gap: 6px; align-items: center; padding: 0 10px 8px; border-bottom: 1px solid var(--border); }
+.bank-outside select { flex: 1; min-width: 0; }
+.bank-outside .bbtn { white-space: nowrap; display: inline-flex; align-items: center; }
+.kb-slice { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; color: var(--dim); }
+.kb-slice.busy { color: var(--accent); border-color: var(--accent); }
+.bank-view { display: flex; margin: 8px 10px 0; }
+.bank-view button { flex: 1; padding: 4px 0; font-size: 11px; }
+.bank-map { padding: 8px 10px 0; display: flex; flex-direction: column; gap: 6px; }
+.bank-map-box { position: relative; }
+.bank-map-cv { width: 100%; height: 220px; background: var(--bg0); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; display: block; }
+.bank-map-ax { position: absolute; font-size: 9px; color: var(--dim); pointer-events: none; }
+.bank-map-ax.x { right: 6px; bottom: 3px; }
+.bank-map-ax.y { left: 6px; top: 3px; }
+.bank-map-tip { position: absolute; background: var(--bg2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font-size: 10px; pointer-events: none; white-space: nowrap; z-index: 3; }
+.bank-map-busy { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 11px; color: var(--dim); }
+.bank-similar { display: flex; flex-direction: column; gap: 2px; }
+.bank-similar-head { font-size: 11px; font-weight: 700; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bank-similar-empty { font-size: 11px; color: var(--dim); }
+.bank-similar-row { display: flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 4px; cursor: pointer; font-size: 11px; }
+.bank-similar-row:hover { background: var(--bg2); }
+.bank-similar-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

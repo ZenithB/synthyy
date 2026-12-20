@@ -525,7 +525,7 @@ async function renderBuffer(
     const fireDucks = (tid: string, pitch: number, when: number) => {
       const list = duckTriggers.get(tid)
       if (!list) return
-      const pad = ((pitch % 8) + 8) % 8
+      const pad = ((pitch % 16) + 16) % 16   // Drum Kit pads 0–7, Kitbash 0–15
       for (const d of list) if (d.pitch < 0 || d.pitch === pad) d.dev.trigger?.(when)
     }
 
@@ -791,6 +791,34 @@ export async function renderTrackNote(trackId: string, pitch: number, vel: numbe
     notes: { n: { p: pitch, s: 0, d: Math.max(1, Math.round(holdSec * ticksPerSec)), v: vel, pr: 1 } as any },
   }
   const buf = await renderTrackTap(project, t, lengthTicks, clip)
+  const channels: Float32Array[] = []
+  for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) channels.push(buf.getChannelData(c).slice())
+  return { channels, sampleRate: buf.sampleRate }
+}
+
+/**
+ * Grab Note: render ONE note of a track through the WHOLE mix — its device
+ * chain, fader and pan, every bus and send it feeds (reverb tails
+ * included), the master chain and limiter — with nothing else playing.
+ * The song is copied, every clip but this one note removed, and bounced like
+ * a mixdown. Returns the raw render (the caller trims); null if no track.
+ */
+export async function renderNoteThroughMix(trackId: string, pitch: number, vel: number, holdSec = 0.25, maxSec = 4): Promise<{ channels: Float32Array[]; sampleRate: number } | null> {
+  const project = JSON.parse(JSON.stringify(exportProject())) as ProjectJSON
+  if (!project.tracks.some(x => (x.id ?? x.name) === trackId)) return null
+  const bpm = project.meta.bpm || 120
+  const ticksPerSec = (bpm / 60) * PPQ
+  const lengthTicks = Math.ceil(maxSec * ticksPerSec)
+  const sceneId = '__grabnote'
+  project.scenes = [{ id: sceneId, name: 'Grab note' }]
+  project.clips = {
+    [`${trackId}|${sceneId}`]: {
+      name: 'note', color: 0, len: lengthTicks,
+      notes: { n: { p: pitch, s: 0, d: Math.max(1, Math.round(holdSec * ticksPerSec)), v: vel, pr: 1 } as any },
+    },
+  }
+  project.arr = {}
+  const buf = await renderBuffer(project, { kind: 'scene', sceneId }, { kind: 'mix' }, 0, lengthTicks, sceneId)
   const channels: Float32Array[] = []
   for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) channels.push(buf.getChannelData(c).slice())
   return { channels, sampleRate: buf.sampleRate }

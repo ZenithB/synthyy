@@ -675,6 +675,25 @@ async fn grab_tap(eng: State<'_, EngineState>, target: String) -> Result<Option<
     .map_err(|e| e.to_string())
 }
 
+/// Grab on the open input stream (interface, mic, or on Windows a
+/// "Loopback: …" output): its newest seconds; None when no input is open.
+#[tauri::command]
+async fn grab_input(io: State<'_, AudioState>) -> Result<Option<GrabDto>, String> {
+    let h = io.0.lock().map_err(|_| "audio state poisoned")?.input_history();
+    let Some((l, r, sr)) = h else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || GrabDto {
+        sample_rate: sr,
+        frames: l.len(),
+        l_b64: encode_f32le_b64(&l),
+        r_b64: encode_f32le_b64(&r),
+        end_ticks: None,
+        bpm: 120.0,
+    })
+    .await
+    .map(Some)
+    .map_err(|e| e.to_string())
+}
+
 /// Play raw PCM straight to the output, after the master chain (Bank slot
 /// and sample-browser previews). Body/headers as [`sample_put_raw`] minus
 /// the id; an empty body stops the current preview.
@@ -1392,6 +1411,7 @@ pub fn run() {
             sample_put,
             sample_put_raw,
             grab_tap,
+            grab_input,
             preview_pcm_raw,
             save_download,
             sample_list,

@@ -2617,7 +2617,7 @@ class Engine implements EngineApi {
   private fireDucks(tid: string, pitch: number, when: number) {
     const list = this.duckTriggers.get(tid)
     if (!list) return
-    const pad = ((pitch % 8) + 8) % 8
+    const pad = ((pitch % 16) + 16) % 16   // Drum Kit pads 0–7, Kitbash 0–15
     for (const d of list) if (d.pitch < 0 || d.pitch === pad) d.fx.trigger?.(when)
   }
 
@@ -2836,6 +2836,23 @@ class Engine implements EngineApi {
       Tone.connect(from, node)
     } catch { /* no worklet support: Grab reports "nothing to grab" */ }
   }
+
+  /** Outside capture (web-only): feed a live source (mic/interface or a
+   *  shared tab/screen) into its own Grab ring under `id` ('input'). */
+  attachGrabSource(id: string, node: AudioNode) {
+    this.detachGrabSource(id)
+    const n = new Tone.Gain(1)
+    Tone.connect(node as unknown as Tone.ToneAudioNode, n)
+    this.connectGrab(id, n)
+    this.grabSources.set(id, n)
+  }
+  detachGrabSource(id: string) {
+    const n = this.grabSources.get(id)
+    if (n) { try { n.dispose() } catch { /* ok */ } this.grabSources.delete(id) }
+    const tap = this.grabTaps.get(id)
+    if (tap) { try { tap.disconnect() } catch { /* ok */ } this.grabTaps.delete(id) }
+  }
+  private grabSources = new Map<string, Tone.Gain>()
 
   async grabTap(target: string): Promise<GrabWindow | null> {
     const node = this.grabTaps.get(target)

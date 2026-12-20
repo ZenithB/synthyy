@@ -242,7 +242,16 @@ pub fn input_devices() -> Vec<DeviceInfo> {
     input_devices_on(None)
 }
 
-/// List input devices on `host` (None = platform default).
+/// Seconds of input history kept for Grab (matches the engine's rings).
+pub const INPUT_GRAB_SECONDS: f32 = 8.0;
+
+/// Prefix of the pseudo input devices that capture an OUTPUT device's
+/// mix (WASAPI loopback: "what this PC is playing", any app). cpal opens an
+/// input stream on a render endpoint in loopback mode.
+pub const LOOPBACK_PREFIX: &str = "Loopback: ";
+
+/// List input devices on `host` (None = platform default). On WASAPI every
+/// output device is also listed as "Loopback: <name>".
 pub fn input_devices_on(host: Option<&str>) -> Vec<DeviceInfo> {
     let Ok(host) = host_named(host) else { return Vec::new() };
     let default_name = host.default_input_device().and_then(|d| d.name().ok());
@@ -253,6 +262,16 @@ pub fn input_devices_on(host: Option<&str>) -> Vec<DeviceInfo> {
                 let is_default = Some(&name) == default_name.as_ref();
                 let channels = d.default_input_config().map(|c| c.channels()).unwrap_or(0);
                 out.push(DeviceInfo { name, is_default, channels });
+            }
+        }
+    }
+    if is_wasapi(&host) {
+        if let Ok(devs) = host.output_devices() {
+            for d in devs {
+                if let Ok(name) = d.name() {
+                    let channels = d.default_output_config().map(|c| c.channels()).unwrap_or(0);
+                    out.push(DeviceInfo { name: format!("{LOOPBACK_PREFIX}{name}"), is_default: false, channels });
+                }
             }
         }
     }
@@ -762,6 +781,16 @@ impl IoHandle {
     /// The running input stream, if any.
     pub fn input_info(&self) -> Option<StreamInfo> {
         self.rec().input.as_ref().map(|i| i.info.clone())
+    }
+
+    /// Grab on the input: the newest [`INPUT_GRAB_SECONDS`] of the running
+    /// input stream (first two channels; mono mirrored) and its rate, or
+    /// None when no input stream is open.
+    pub fn input_history(&self) -> Option<(Vec<f32>, Vec<f32>, u32)> {
+        let r = self.rec();
+        let i = r.input.as_ref()?;
+        let (l, rr) = i.tap.history();
+        Some((l, rr, i.info.sample_rate))
     }
 
     /// True when the input stream has delivered at least 2 s of EXACT
@@ -1658,17 +1687,32 @@ fn resolve_input(
         }
         _ => None,
     };
-    let device = match (joined, &device_name) {
-        (Some(d), _) => d,
-        (None, None) => host.default_input_device().ok_or("no default input device")?,
-        (None, Some(want)) => host
+    // WASAPI loopback: "Loopback: <output name>" opens that OUTPUT device
+    // for capture (cpal runs a render endpoint input stream in loopback mode)
+    let loopback = if wasapi { device_name.as_deref().and_then(|n| n.strip_prefix(LOOPBACK_PREFIX)) } else { None };
+    let device = match (joined, &device_name, loopback) {
+        (Some(d), _, _) => d,
+        (None, _, Some(out_name)) => host
+            .output_devices()
+            .map_err(|e| e.to_string())?
+            .find(|d| d.name().map(|n| n == out_name).unwrap_or(false))
+            .ok_or_else(|| format!("output device \"{out_name}\" not found for loopback"))?,
+        (None, None, None) => host.default_input_device().ok_or("no default input device")?,
+        (None, Some(want), None) => host
             .input_devices()
             .map_err(|e| e.to_string())?
             .find(|d| d.name().map(|n| &n == want).unwrap_or(false))
             .ok_or_else(|| format!("input device \"{want}\" not found"))?,
     };
-    let name = device.name().map_err(|e| e.to_string())?;
-    let default_cfg = device.default_input_config().map_err(|e| e.to_string())?;
+    let name = match loopback {
+        Some(_) => device_name.clone().unwrap_or_default(),
+        None => device.name().map_err(|e| e.to_string())?,
+    };
+    let default_cfg = if loopback.is_some() {
+        device.default_output_config().map_err(|e| e.to_string())?
+    } else {
+        device.default_input_config().map_err(|e| e.to_string())?
+    };
     let mut config: cpal::StreamConfig = default_cfg.config();
     if config.channels == 0 {
         return Err(format!("input device \"{name}\" reports 0 channels"));
@@ -1706,6 +1750,8 @@ fn open_input_stream(
 ) -> Result<(cpal::Stream, StreamInfo, Arc<Tap>), String> {
     let t = resolve_input(host, device_name, buffer_frames, asio, output_open)?;
     let tap = Tap::new(t.kept_channels, t.config.sample_rate.0);
+    // Grab on the input: the writer thread keeps the newest seconds
+    tap.enable_history(INPUT_GRAB_SECONDS);
     let (prod, cons) =
         rtrb::RingBuffer::<f32>::new(t.config.sample_rate.0 as usize * t.kept_channels * RING_SECONDS);
     {

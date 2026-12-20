@@ -296,22 +296,23 @@ export function applyEdit(src: Pcm, e: SampleEdit): Pcm {
   return { channels: ch, sampleRate: sr }
 }
 
-/** Split at transients (at least `minSec` apart) into separate hits. */
-export function chop(pcm: Pcm, sensitivity = 0.5, minSec = 0.05, maxSlices = 16): Pcm[] {
+/** Split at transients (at least `minSec` apart) into separate hits; each
+ *  slice remembers where it started in the source (`start`, samples). */
+export function chop(pcm: Pcm, sensitivity = 0.5, minSec = 0.05, maxSlices = 16): (Pcm & { start: number })[] {
   const { channels: ch, sampleRate: sr } = pcm
   const n = ch[0]?.length ?? 0
   const on = findOnsets(ch, sr, sensitivity)
   const cuts: number[] = []
   for (const o of on) if (!cuts.length || o - cuts[cuts.length - 1] >= minSec * sr) cuts.push(o)
   if (!cuts.length || cuts[0] > Math.round(0.02 * sr)) cuts.unshift(0)
-  const out: Pcm[] = []
+  const out: (Pcm & { start: number })[] = []
   for (let i = 0; i < cuts.length && out.length < maxSlices; i++) {
     const a = Math.max(0, cuts[i] - (i ? Math.round(0.002 * sr) : 0))
     const b = i + 1 < cuts.length ? cuts[i + 1] : n
     if (b - a < Math.round(0.01 * sr)) continue
     const part = slice(ch, a, b)
     fadeEdges(part, Math.max(1, Math.round(0.0003 * sr)), Math.min(Math.round(0.01 * sr), (b - a) >> 3))
-    out.push({ channels: part, sampleRate: sr })
+    out.push({ channels: part, sampleRate: sr, start: a })
   }
   return out
 }

@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import * as Y from 'yjs'
 import { BAR, GRID_OPTIONS, STEP16, Note, clamp, CLIP_COLORS } from '../types'
 import { padCountOf, padNamesOf } from '../audio/pads'
+import { grabNote } from '../audio/bank'
 import {
   getClipMap, notesOf, addNote, addNotes, updateNotes, deleteNotes, setClipField, meta, trackById,
   envPoints, setEnvPoints, followOf, setFollow, barTicks, beatTicks,
@@ -849,6 +850,13 @@ export function PianoRoll() {
         { label: <><Icon name="grid" size={12} /> Paste here</>, fn: () => pasteAt(atTick), disabled: !noteClip.length },
         { label: <><Icon name="close" size={12} /> Delete</>, fn: () => { deleteNotes(clipMap, ids, 'Delete notes'); sel.current = new Set(); bump() }, danger: true },
         'sep',
+        ...(trackId ? [{
+          label: <><Icon name="grab" size={12} /> Grab this note → Bank</>,
+          fn: () => {
+            const ticksPerSec = ((meta.get('bpm') as number) || 120) / 60 * 96
+            void grabNote(trackId, hit[1].p, hit[1].v ?? 1, Math.min(4, Math.max(0.05, hit[1].d / ticksPerSec)))
+          },
+        }, 'sep' as const] : []),
         { label: <><Icon name="chord" size={12} /> Chordify</>, fn: () => replaceSel(ids, tools.chordify(selEntries(ids), root, scaleId), 'Chordify') },
         { label: <><Icon name="arpUp" size={12} /> Arpeggiate</>, fn: () => replaceSel(ids, tools.arpeggiate(selEntries(ids), gridTicks, 'up'), 'Arpeggiate') },
         { label: <><Icon name="dice" size={12} /> Humanize</>, fn: () => setOnSelHumanize(ids) },

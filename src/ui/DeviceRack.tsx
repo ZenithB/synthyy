@@ -27,6 +27,7 @@ import { INST_PRESETS, DRUM_KITS } from '../packs'
 import { engine } from '../audio/engine'
 import { saveUserPreset } from '../userlib'
 import { loadBankOntoDrums } from './bankdrop'
+import { grabNote } from '../audio/bank'
 import { KitbashPanel } from './Kitbash'
 import { padNamesOf } from '../audio/pads'
 import { importSampleFile, startSampleRecording, stopSampleRecording, isRecordingSample } from '../audio/samples'
@@ -325,6 +326,7 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
                     }
                   }}
                   onContextMenu={e => openMenu(e, [
+                    { label: <><Icon name="grab" size={12} /> Grab this pad through the mix → Bank</>, fn: () => void grabNote(trackId, i, 1) },
                     { label: <><Icon name="sampler" size={12} /> {sampled ? 'Replace sample…' : 'Load audio clip…'}</>, fn: () => pickPadSample(i) },
                     ...(sampled ? [{ label: <><Icon name="close" size={12} /> Clear sample (back to synth)</>, fn: () => setDrumPadSample(trackId, i, null), danger: true }] : []),
                   ])}

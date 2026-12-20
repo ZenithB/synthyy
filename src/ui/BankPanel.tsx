@@ -20,9 +20,11 @@ import {
 } from '../audio/grabdsp'
 import {
   subscribeSampleLib, sampleLibVersion, renameSample, moveSample, importSampleFile, looksLikeAudio,
-  startSampleRecording, stopSampleRecording, isRecordingSample, pcmToWavBytes,
+  startSampleRecording, stopSampleRecording, isRecordingSample, pcmToWavBytes, listSamples,
 } from '../audio/samples'
+import { ensureFeatures, cachedFeat, mapXY, similarTo } from '../audio/soundmap'
 import { setUI, toast, ui, useUI } from '../state/store'
+import { listenSources, startListening, stopListening, listeningTo, subscribeListen, listenVersion, ListenSource } from '../audio/outside'
 import { Icon } from './icons'
 import { Knob, openMenu } from './widgets'
 import { confirmDialog, promptDialog } from './dialogs'
@@ -270,6 +272,7 @@ function Editor({ bank, slot }: { bank: Bank; slot: number }) {
         <button className={`bbtn ${edit.normalize ? 'on' : ''}`} onClick={() => change({ normalize: !edit.normalize })} data-info="Raise the peak to −1 dBFS">Normalise</button>
         <button className={`bbtn ${edit.reverse ? 'on' : ''}`} onClick={() => change({ reverse: !edit.reverse })} data-info="Play backwards">Reverse</button>
         <button className="bbtn" onClick={doChop} disabled={busy} data-info="Split at the hits into the empty slots of this bank">Chop</button>
+        <button className="bbtn" onClick={() => window.dispatchEvent(new CustomEvent('sf-find-similar', { detail: s.id }))} data-info="Show this sound on the Sound map with the closest sounds in your library">Similar</button>
       </div>
       <div className="bank-ed-btns">
         <button className="icon-btn" onClick={preview} data-info="Play the edited sample"><Icon name="play" size={12} /></button>
@@ -283,6 +286,134 @@ function Editor({ bank, slot }: { bank: Bank; slot: number }) {
   )
 }
 
+// ---------------- sound map ----------------
+
+const MAP_LIMIT = 500
+function colorOf(folder: string) {
+  let h = 0
+  for (let i = 0; i < folder.length; i++) h = (h * 31 + folder.charCodeAt(i)) >>> 0
+  return `hsl(${h % 360} 65% 62%)`
+}
+
+function SoundMap({ bank, focusId, onFocus }: { bank: Bank; focusId: string | null; onFocus: (id: string | null) => void }) {
+  useSyncExternalStore(subscribeSampleLib, sampleLibVersion)
+  const lib = listSamples().slice(0, MAP_LIMIT)
+  const [progress, setProgress] = useState<[number, number] | null>(null)
+  const [hover, setHover] = useState<{ id: string; name: string; x: number; y: number } | null>(null)
+  const [, setTick] = useState(0)
+  const ref = useRef<HTMLCanvasElement>(null)
+  const sel = useUI(s => s.bankSel)
+  const ids = lib.map(x => x.id).join(',')
+  useEffect(() => {
+    let live = true
+    void ensureFeatures(lib.map(x => x.id), (d, t) => { if (live) setProgress(d < t ? [d, t] : null) })
+      .then(() => { if (live) { setProgress(null); setTick(t => t + 1) } })
+    return () => { live = false }
+  }, [ids])   // eslint-disable-line react-hooks/exhaustive-deps
+  const inBank = new Set(bank.slots.filter(Boolean) as string[])
+  const near = focusId ? similarTo(focusId, 8) : []
+  const nearSet = new Set(near.map(n => n.id))
+  const pts = lib.map(x => { const f = cachedFeat(x.id); return f ? { ...x, ...mapXY(f) } : null }).filter(Boolean) as (typeof lib[number] & { x: number; y: number })[]
+  useEffect(() => {
+    const cv = ref.current
+    if (!cv) return
+    const dpr = window.devicePixelRatio || 1
+    const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr)
+    cv.width = w; cv.height = h
+    const g = cv.getContext('2d')!
+    g.clearRect(0, 0, w, h)
+    g.strokeStyle = 'rgba(255,255,255,0.08)'
+    for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo((w * i) / 4, 0); g.lineTo((w * i) / 4, h); g.moveTo(0, (h * i) / 4); g.lineTo(w, (h * i) / 4); g.stroke() }
+    for (const p of pts) {
+      const x = 6 * dpr + p.x * (w - 12 * dpr), y = h - (6 * dpr + p.y * (h - 12 * dpr))
+      const focus = p.id === focusId, close = nearSet.has(p.id)
+      g.globalAlpha = focusId && !focus && !close ? 0.35 : 1
+      g.fillStyle = colorOf(p.folder)
+      g.beginPath(); g.arc(x, y, (focus ? 5 : close ? 4 : 3) * dpr, 0, Math.PI * 2); g.fill()
+      if (inBank.has(p.id) || focus) { g.strokeStyle = focus ? '#fff' : 'rgba(255,255,255,0.7)'; g.lineWidth = dpr; g.stroke() }
+    }
+    g.globalAlpha = 1
+  })
+  const hit = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const mx = e.clientX - r.left, my = e.clientY - r.top
+    let best: (typeof pts)[number] | null = null, bd = 64
+    for (const p of pts) {
+      const x = 6 + p.x * (r.width - 12), y = r.height - (6 + p.y * (r.height - 12))
+      const d = (x - mx) ** 2 + (y - my) ** 2
+      if (d < bd) { bd = d; best = p }
+    }
+    return best ? { id: best.id, name: best.name, x: mx, y: my } : null
+  }
+  const play = async (id: string) => { const p = await samplePcm(id); if (p) engine.previewPcm(p.channels, p.sampleRate) }
+  return (
+    <div className="bank-map">
+      <div className="bank-map-box">
+        <canvas ref={ref} className="bank-map-cv" draggable
+          onMouseMove={e => setHover(hit(e))}
+          onMouseLeave={() => setHover(null)}
+          onClick={e => { const h = hit(e); if (h) { onFocus(h.id); void play(h.id) } }}
+          onDoubleClick={e => { const h = hit(e); if (h) { setSlot(bank.id, sel, h.id); toast(`“${h.name}” → slot ${sel + 1}`) } }}
+          onDragStart={e => { const h = hit(e); if (!h) { e.preventDefault(); return } e.dataTransfer.setData('stg/sample', `${h.id}::${h.name}`) }}
+          data-info="Your sample library: left = short, right = long; bottom = dark, top = bright. Click to hear + find similar, double-click to put it in the selected slot, drag onto a pad." />
+        <span className="bank-map-ax x">short → long</span>
+        <span className="bank-map-ax y">dark → bright</span>
+        {hover && <span className="bank-map-tip" style={{ left: hover.x + 8, top: hover.y - 6 }}>{hover.name}</span>}
+        {progress && <span className="bank-map-busy">Analysing {progress[0]}/{progress[1]}…</span>}
+      </div>
+      {focusId && (
+        <div className="bank-similar">
+          <div className="bank-similar-head">Similar to “{lib.find(x => x.id === focusId)?.name ?? '…'}”</div>
+          {near.length === 0 && <div className="bank-similar-empty">Nothing close yet — grab or import more sounds</div>}
+          {near.map(n => (
+            <div key={n.id} className="bank-similar-row" draggable
+              onDragStart={e => e.dataTransfer.setData('stg/sample', `${n.id}::${n.name}`)}
+              onClick={() => void play(n.id)}
+              data-info="Click to hear · drag onto a pad or slot · + puts it in the selected slot">
+              <span className="bank-similar-name">{n.name}</span>
+              <button className="icon-btn" onClick={e => { e.stopPropagation(); setSlot(bank.id, sel, n.id); toast(`“${n.name}” → slot ${sel + 1}`) }}><Icon name="plus" size={10} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---------------- outside capture ----------------
+
+function OutsideRow() {
+  useSyncExternalStore(subscribeListen, listenVersion)
+  const live = listeningTo()
+  const [sources, setSources] = useState<ListenSource[] | null>(null)
+  const [pick, setPick] = useState<string>('')
+  const load = async () => { const s = await listenSources(); setSources(s); if (!pick && s[0]) setPick(s[0].id) }
+  useEffect(() => { void load() }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle = async () => {
+    if (live) { stopListening(); return }
+    const id = pick || sources?.[0]?.id
+    if (!id) { toast('No inputs found'); return }
+    if (await startListening(id)) toast('Listening — play the sound, then press Grab outside')
+    void load()   // labels appear once permission is granted
+  }
+  return (
+    <div className="bank-outside" data-info="Grab from outside the song: a mic or interface input, a browser tab or the screen (browser), or on Windows any app via a Loopback device">
+      <select className="device-select" value={live ?? pick} disabled={!!live}
+        onFocus={() => { if (!sources) void load() }}
+        onChange={e => setPick(e.target.value)}>
+        {(sources ?? []).map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+        {!sources?.length && <option value="">Inputs…</option>}
+      </select>
+      <button className={`bbtn ${live ? 'on' : ''}`} onClick={toggle} data-info="Start or stop listening (Grab remembers the last 8 seconds of it)">
+        <Icon name="mic" size={11} /> {live ? 'Listening' : 'Listen'}
+      </button>
+      <button className="bbtn" disabled={!live} onClick={() => void grab('input')} data-info="Grab what the outside source just played">
+        <Icon name="grab" size={11} /> Grab outside
+      </button>
+    </div>
+  )
+}
+
 // ---------------- panel ----------------
 
 export function BankPanel() {
@@ -290,7 +421,14 @@ export function BankPanel() {
   const sel = useUI(s => s.bankSel)
   const { banks, bank } = useBanks()
   const [recording, setRecording] = useState(isRecordingSample())
+  const [view, setView] = useState<'slots' | 'map'>('slots')
+  const [focus, setFocus] = useState<string | null>(null)
   const mode = grabMode()
+  useEffect(() => {
+    const h = (e: Event) => { setFocus((e as CustomEvent<string>).detail); setView('map') }
+    window.addEventListener('sf-find-similar', h)
+    return () => window.removeEventListener('sf-find-similar', h)
+  }, [])
   if (!open) return null
 
   const toggleRec = async () => {
@@ -350,6 +488,12 @@ export function BankPanel() {
           </span>
         </div>
       </div>
+      <OutsideRow />
+      <div className="bank-view seg">
+        <button className={view === 'slots' ? 'on' : ''} onClick={() => setView('slots')}>Slots</button>
+        <button className={view === 'map' ? 'on' : ''} onClick={() => setView('map')} data-info="Browse your whole library by sound, and find similar sounds">Sound map</button>
+      </div>
+      {view === 'map' && <SoundMap bank={bank} focusId={focus} onFocus={setFocus} />}
       <div className="bank-grid">
         {Array.from({ length: BANK_SLOTS }, (_, i) => <Slot key={i} bank={bank} i={i} sel={i === sel} />)}
       </div>

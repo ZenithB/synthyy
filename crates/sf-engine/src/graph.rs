@@ -521,7 +521,7 @@ pub enum DuckTarget {
 pub struct DuckRoute {
     pub src: usize,
     pub target: DuckTarget,
-    /// −1 = any note; 0–7 = drum-pad match on `pitch % 8`.
+    /// −1 = any note; 0–15 = drum-pad match on `pitch % 16` (Drum Kit 0–7, Kitbash 0–15).
     pub pitch: i32,
 }
 
@@ -1175,7 +1175,7 @@ impl EngineGraph {
 
     /// A note fired on `src` — kick every duck listening to that track/pad.
     pub fn fire_ducks(&mut self, src: usize, pitch: u8) {
-        let pad = (pitch % 8) as i32;
+        let pad = (pitch % 16) as i32;
         for di in 0..self.duck_map.len() {
             let r = self.duck_map[di];
             if r.src != src || (r.pitch >= 0 && r.pitch != pad) {

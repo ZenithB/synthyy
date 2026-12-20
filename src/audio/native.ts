@@ -86,6 +86,8 @@ export const nativeIo = {
     }),
   /** Grab: a track's (doc id) or the master's retroactive window. */
   grab: (target: string) => invoke<NativeGrab | null>('grab_tap', { target }),
+  /** Grab on the open input stream (interface / mic / Windows loopback). */
+  grabInput: () => invoke<NativeGrab | null>('grab_input'),
   /** Play raw PCM after the master chain (previews); empty = stop. */
   preview: (sampleRate: number, l: Float32Array, r: Float32Array | null) =>
     invoke<void>('preview_pcm_raw', f32Body(l, r), {

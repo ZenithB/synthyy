@@ -14,9 +14,10 @@ import { instSchema, KB_PAD_COUNT, KB_LAYER_COUNT } from '../audio/schema'
 import {
   assignKitbashLayers, setInstParam, setInstParams, saveKitbashSnap, recallKitbashSnap, trackById,
 } from '../state/doc'
-import { bankById, slotSample, putInBank } from '../audio/bank'
+import { bankById, slotSample, putInBank, grabNote } from '../audio/bank'
 import { renderTrackNote } from '../audio/render'
 import { trimSilence, normalize } from '../audio/grabdsp'
+import { sliceToPads } from './slice'
 import { setUI, toast } from '../state/store'
 import { Knob, openMenu } from './widgets'
 import { Icon } from './icons'
@@ -46,6 +47,7 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
   const [pad, setPad] = useState(0)
   const [mut, setMut] = useState(0.3)
   const [busy, setBusy] = useState(false)
+  const [slicing, setSlicing] = useState(false)
   const schema = instSchema('kitbash')
   const spec = (key: string) => schema.params.find(p => p.key === key)!
   const val = (key: string) => params.get(key) ?? spec(key).def
@@ -137,7 +139,8 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
               onDragOver={e => { if (e.dataTransfer.types.includes('stg/sample')) { e.preventDefault(); e.stopPropagation() } }}
               onDrop={e => { const s = dropped(e); if (s) { e.preventDefault(); e.stopPropagation(); addToPad(p, s) } }}
               onContextMenu={e => openMenu(e, [
-                { label: <><Icon name="grab" size={11} /> Flatten pad → Bank</>, fn: () => { setPad(p); void flatten() } },
+                { label: <><Icon name="grab" size={11} /> Flatten pad → Bank (this device + track effects)</>, fn: () => { setPad(p); void flatten() } },
+                { label: <><Icon name="grab" size={11} /> Grab pad through the mix → Bank (buses, sends, master)</>, fn: () => void grabNote(trackId, p, 1) },
                 { label: <><Icon name="dice" size={11} /> Mutate this pad</>, fn: () => mutate(p) },
                 { label: <><Icon name="close" size={11} /> Clear pad</>, danger: true, fn: () => assignKitbashLayers(trackId, Array.from({ length: KB_LAYER_COUNT }, (_, j) => ({ pad: p, layer: j, sampleId: null })), `Clear pad ${p + 1}`) },
               ])}
@@ -187,6 +190,17 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
           data-info="Render this pad through the track's effects into the Bank as one sample (layers, tone, drive and effects baked in)">
           <Icon name="grab" size={11} /> {busy ? 'Rendering…' : 'Flatten pad'}
         </button>
+        <span className={`kb-slice ${slicing ? 'busy' : ''}`}
+          onDragOver={e => { if (e.dataTransfer.types.includes('stg/sample')) { e.preventDefault(); e.stopPropagation() } }}
+          onDrop={async e => {
+            const smp = dropped(e); if (!smp) return
+            e.preventDefault(); e.stopPropagation()
+            setSlicing(true)
+            try { await sliceToPads(trackId, smp.id, smp.name) } finally { setSlicing(false) }
+          }}
+          data-info="Slice a loop: drop a drum loop here — its hits go onto pads 1…n and a new clip replays it">
+          <Icon name="steps" size={11} /> {slicing ? 'Slicing…' : 'Drop a loop to slice'}
+        </span>
         <span className="kb-sep" />
         <Knob spec={MUTATE_SPEC} value={mut} onChange={setMut} size={26} />
         <button className="bbtn" onClick={() => mutate(null)} data-info="Randomly vary tune, tone, drive, decay, level and start across the kit by Amount (undo with Ctrl/Cmd+Z)">
