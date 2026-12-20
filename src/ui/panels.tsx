@@ -10,6 +10,7 @@ import { useY } from './hooks'
 import { Modal } from './widgets'
 import { setPresence } from '../state/net'
 import { engine } from '../audio/engine'
+import { grab } from '../audio/bank'
 import { loadDemo, newProject, addSynthTrack, addDrumTrack, importProjectFile, applyPreset } from './actions'
 import { exportAudio, exportProjectFile } from '../audio/render'
 import { captureToClip, enableMidi } from '../audio/input'
@@ -106,6 +107,9 @@ function buildCommands(): Cmd[] {
     { title: 'Toggle record', run: () => setUI({ recording: !ui.recording }) },
     { title: 'Share / invite friends', run: () => setUI({ shareOpen: true }) },
     { title: 'Open chat', run: () => setUI({ chatOpen: true, chatUnread: 0 }) },
+    { title: 'Open the Bank (grabbed samples)', run: () => setUI({ bankOpen: true }) },
+    { title: 'Grab the selected track → Bank', hint: 'G', run: () => void grab(ui.selTrackId || 'master') },
+    { title: 'Grab the master → Bank', hint: 'Shift+G', run: () => void grab('master') },
     { title: 'Undo history panel', run: () => setUI({ historyOpen: true }) },
     { title: 'Toggle theme (light/dark)', run: () => setUI({ theme: ui.theme === 'dark' ? 'light' : 'dark' }) },
     { title: 'Load demo song', run: loadDemo },

@@ -24,6 +24,10 @@ const ICONS: Record<string, React.ReactNode> = {
     <path d="M3 9.5 v3 a1 1 0 0 0 1 1 h8 a1 1 0 0 0 1-1 v-3" />
     <path d="M8 2.2 v6.3 M5.4 6.2 L8 8.8 L10.6 6.2" />
   </>,
+  grab: <>
+    <path d="M2.5 5.5 V2.5 H5.5 M10.5 2.5 H13.5 V5.5 M13.5 10.5 V13.5 H10.5 M5.5 13.5 H2.5 V10.5" />
+    <circle cx="8" cy="8" r="2.4" fill="currentColor" stroke="none" />
+  </>,
   clock: <>
     <circle cx="8" cy="8" r="5.6" />
     <path d="M8 4.8 V8 L10.6 9.6" />

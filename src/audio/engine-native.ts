@@ -36,7 +36,7 @@ import { getAudioPrefs } from './prefs'
 import { getSampleBuffer, onSampleReady } from './samples'
 import { setUI, toast, ui } from '../state/store'
 import { nativeIo, nativeOutputPrefs } from './native'
-import type { EngineApi, EngineMode, PerfStats } from './engine-api'
+import type { EngineApi, EngineMode, PerfStats, GrabWindow } from './engine-api'
 
 type NativeSnapshot = {
   playing: boolean
@@ -733,6 +733,11 @@ class NativeEngine implements EngineApi {
   async audition(_type: string, _params: Record<string, number>) { /* no-op */ }
   async auditionPitches(_type: string, _params: Record<string, number>, _chords: number[][], _chordDur?: number) { /* no-op */ }
   async auditionSample(_sampleId: string) { /* no-op */ }
+
+  // ---------------- Grab + raw previews ----------------
+  async grabTap(_target: string): Promise<GrabWindow | null> { return null }
+  previewPcm(_channels: Float32Array[], _sampleRate: number) { /* native preview lane: see below */ }
+  stopPreviewPcm() { /* no-op */ }
   stopAudition() { /* no-op */ }
   preloadSample(_sampleId: string) { /* no-op */ }
 

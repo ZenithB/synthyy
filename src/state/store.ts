@@ -28,6 +28,9 @@ export type UIState = {
   metronome: boolean
   theme: 'dark' | 'light'
   chatOpen: boolean
+  /** Bank panel (Grab destination + sample editor) and its selected slot */
+  bankOpen: boolean
+  bankSel: number
   historyOpen: boolean
   paletteOpen: boolean
   shareOpen: boolean
@@ -78,6 +81,8 @@ export const ui: UIState = {
   metronome: false,
   theme: savedTheme,
   chatOpen: false,
+  bankOpen: false,
+  bankSel: 0,
   historyOpen: false,
   paletteOpen: false,
   shareOpen: false,

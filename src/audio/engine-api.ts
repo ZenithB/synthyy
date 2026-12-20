@@ -53,6 +53,16 @@ export type PerfStats = {
   probe: AudioProbe
 }
 
+/** A Grab tap's retroactive window: the last few seconds of one output,
+ *  oldest sample first. `endTicks` is the transport position of the last
+ *  sample while playing (null when stopped) — bar grabs align to it. */
+export type GrabWindow = {
+  channels: Float32Array[]
+  sampleRate: number
+  endTicks: number | null
+  bpm: number
+}
+
 export interface EngineApi {
   // ---- lifecycle / state ----
   readonly started: boolean
@@ -96,6 +106,13 @@ export interface EngineApi {
   auditionSample(sampleId: string): Promise<void>
   stopAudition(): void
   preloadSample(sampleId: string): void
+
+  // ---- Grab (retroactive capture) + raw previews ----
+  /** The last seconds of a track/bus output, or 'master' (post-limiter). */
+  grabTap(target: string): Promise<GrabWindow | null>
+  /** Play raw PCM straight to the output (bank slot / editor previews). */
+  previewPcm(channels: Float32Array[], sampleRate: number): void
+  stopPreviewPcm(): void
 
   // ---- meters / analysis (polled at rAF rate by the UI) ----
   meterDb(trackId: string): number

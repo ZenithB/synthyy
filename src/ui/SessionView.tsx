@@ -11,6 +11,7 @@ import {
   setMetaField, meta, setClipField, trackById, moveArrClip, busList,
 } from '../state/doc'
 import { engine } from '../audio/engine'
+import { grab } from '../audio/bank'
 import { setUI, ui, useUI, toast } from '../state/store'
 import { useY, useYShallow, useRaf } from './hooks'
 import { Fader, MeterBar, Knob, openMenu, ColorRow, MenuItem, InlineRename } from './widgets'
@@ -282,6 +283,11 @@ function TrackHeader({ track, onReorder, dragging }: { track: Y.Map<any>; onReor
           data-info="Arm: route your keyboard/MIDI to this track (and record into it)"
           onClick={e => { e.stopPropagation(); setUI({ armTrackId: isArmed ? null : trackId }) }}
         ><Icon name="rec" size={9} /></button>}
+        <button
+          className="tbtn grab"
+          data-info="Grab: save what this track just played into the Bank (or press G)"
+          onClick={e => { e.stopPropagation(); void grab(trackId) }}
+        ><Icon name="grab" size={10} /></button>
         <button
           className={`tbtn mute ${track.get('mute') ? 'on' : ''}`}
           data-info="Mute track"

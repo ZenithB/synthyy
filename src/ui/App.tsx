@@ -8,6 +8,7 @@ import { ArrangementView } from './ArrangementView'
 import { PianoRoll } from './PianoRoll'
 import { AudioEditor } from './AudioEditor'
 import { DeviceRack } from './DeviceRack'
+import { BankPanel, grabHotkey } from './BankPanel'
 import { Toasts, UndoPanel, CommandPalette, ShareDialog, HelpModal, ChatPanel, Onboard, StatusBar, AudioErrorBanner, FeedbackModal } from './panels'
 import { Dialogs } from './dialogs'
 import { AudioSettings } from './AudioSettings'
@@ -122,6 +123,7 @@ export function App() {
       if (mod && e.key.toLowerCase() === 'k') { setUI({ paletteOpen: !ui.paletteOpen }); e.preventDefault(); return }
       if (typing) return
       if (e.key === ' ') { e.preventDefault(); engine.togglePlay(); return }
+      if (grabHotkey(e)) { e.preventDefault(); return }
       if (e.key === 'Tab') { e.preventDefault(); setUI({ view: ui.view === 'session' ? 'arr' : 'session' }); return }
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) undoMgr.redo(); else undoMgr.undo(); return }
       if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); undoMgr.redo(); return }
@@ -201,6 +203,7 @@ export function App() {
         <div className="center">
           {view === 'session' ? <SessionView /> : <ArrangementView />}
         </div>
+        <BankPanel />
         <ChatPanel />
         <UndoPanel />
       </div>

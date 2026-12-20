@@ -87,6 +87,7 @@ export function Topbar() {
   const metronome = useUI(s => s.metronome)
   const theme = useUI(s => s.theme)
   const chatUnread = useUI(s => s.chatUnread)
+  const bankOpen = useUI(s => s.bankOpen)
   const uiZoom = useUI(s => s.uiZoom)
   const taps = useRef<number[]>([])
   const [kbdOn, setKbdOn] = useState(isKbdEnabled())
@@ -199,6 +200,9 @@ export function Topbar() {
           <Icon name="link" /> Share
         </button>
         <Avatars />
+        <button className={`icon-btn ${bankOpen ? 'on' : ''}`} data-info="Bank — Grab sounds into slots and edit them (G grabs the selected track)" onClick={() => setUI({ bankOpen: !ui.bankOpen })}>
+          <Icon name="grab" />
+        </button>
         <button className="icon-btn chat-toggle" data-info="Chat with your collaborators" onClick={() => setUI({ chatOpen: !ui.chatOpen, chatUnread: 0 })}>
           <Icon name="chat" />{chatUnread > 0 && <span className="badge">{chatUnread}</span>}
         </button>

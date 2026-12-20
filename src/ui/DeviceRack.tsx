@@ -26,6 +26,7 @@ import {
 import { INST_PRESETS, DRUM_KITS } from '../packs'
 import { engine } from '../audio/engine'
 import { saveUserPreset } from '../userlib'
+import { loadBankOntoDrums } from './bankdrop'
 import { importSampleFile, startSampleRecording, stopSampleRecording, isRecordingSample } from '../audio/samples'
 import { Icon } from './icons'
 import { promptDialog } from './dialogs'
@@ -257,8 +258,11 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
 
       {kind === 'drum' ? (
         <div className="drum-panel"
-          onDragOver={e => { if (e.dataTransfer.types.includes('stg/drumkit')) e.preventDefault() }}
-          onDrop={e => { const dk = e.dataTransfer.getData('stg/drumkit'); if (dk) assignKitToTrack(trackId, dk) }}>
+          onDragOver={e => { const ty = e.dataTransfer.types; if (ty.includes('stg/drumkit') || ty.includes('stg/bank')) e.preventDefault() }}
+          onDrop={e => {
+            const dk = e.dataTransfer.getData('stg/drumkit'); if (dk) { assignKitToTrack(trackId, dk); return }
+            const bk = e.dataTransfer.getData('stg/bank'); if (bk) loadBankOntoDrums(trackId, bk, DRUM_PADS.length)
+          }}>
           <div className="pad-grid">
             {DRUM_PADS.map((name, i) => {
               const sampled = !!padSamples?.get(String(i))
