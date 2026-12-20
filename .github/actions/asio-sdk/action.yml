@@ -4,7 +4,8 @@
 # in %TEMP% whose name starts with "asio" and assumes that is the SDK root —
 # which broke when the SDK zip layout changed (missing host/, common/). Here
 # the zip is extracted into its own folder and the root is found by content:
-# the directory that holds both common/asio.h and host/pc. The SDK is
+# the directory that holds both common/asio.h and host/pc (also added to
+# the C++ include path: newer SDKs include headers relative to it). The SDK is
 # downloaded at build time only and never committed or redistributed.
 name: ASIO SDK
 description: Download the Steinberg ASIO SDK and set CPAL_ASIO_DIR
@@ -31,3 +32,11 @@ runs:
         $root = $asioH.Directory.Parent.FullName
         Write-Host "CPAL_ASIO_DIR = $root"
         "CPAL_ASIO_DIR=$root" >> $env:GITHUB_ENV
+        # Newer SDKs include "host/pc/asiolist.h" relative to the SDK ROOT,
+        # which asio-sys does not put on the include path (it adds host,
+        # common and host/pc only). Add the root for both the C++ shim
+        # (cc-rs reads CXXFLAGS) and bindgen (BINDGEN_EXTRA_CLANG_ARGS).
+        # (the runner path has no spaces; quotes would reach cl.exe literally)
+        if ($root -match '\s') { throw "ASIO SDK path contains spaces: $root" }
+        "CXXFLAGS=/I$root" >> $env:GITHUB_ENV
+        "BINDGEN_EXTRA_CLANG_ARGS=-I$root" >> $env:GITHUB_ENV

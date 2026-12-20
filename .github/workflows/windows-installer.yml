@@ -76,6 +76,7 @@ jobs:
           $exe = Get-ChildItem target\release\bundle\nsis\*-setup.exe | Select-Object -First 1
           if (-not $exe) { throw "no installer produced" }
           $flavour = if ("${{ steps.asio.outcome }}" -eq "success") { "with-ASIO" } else { "WASAPI-only" }
+          if ($flavour -eq "WASAPI-only") { Write-Host "::warning title=No ASIO::The ASIO build failed, so this installer has no ASIO support (see the 'Build installer with ASIO' step)" }
           Write-Host "Built $($exe.Name) ($flavour), $([math]::Round($exe.Length / 1MB, 1)) MB"
           "### Synthyy installer: $($exe.Name) ($flavour)" >> $env:GITHUB_STEP_SUMMARY
 
