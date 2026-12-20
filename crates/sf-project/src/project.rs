@@ -228,6 +228,9 @@ pub struct InstJSON {
     pub pad_samples: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pad_names: Option<BTreeMap<String, String>>,
+    /// Kitbash layer samples: "pad.layer" → sample id (additive field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

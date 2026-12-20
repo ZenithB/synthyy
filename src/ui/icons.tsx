@@ -150,6 +150,12 @@ const ICONS: Record<string, React.ReactNode> = {
     <rect x="2.4" y="3.6" width="11.2" height="8.8" rx="1.2" />
     <path d="M6.1 3.6 v5 M9.9 3.6 v5" />
   </>,
+  kitbash: <>
+    <rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" />
+    <rect x="2" y="9" width="5" height="5" rx="1" />
+    <rect x="9" y="9" width="5" height="5" rx="1" {...F} opacity="0.55" />
+    <rect x="10.5" y="10.5" width="5" height="5" rx="1" />
+  </>,
   drum: <>
     <path d="M3.4 12.8 L11.2 3.6 M12.6 12.8 L4.8 3.6" />
     <circle cx="11.9" cy="2.9" r="1.1" {...F} /><circle cx="4.1" cy="2.9" r="1.1" {...F} />

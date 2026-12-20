@@ -285,7 +285,7 @@ function TrackHeader({ track, onReorder, dragging }: { track: Y.Map<any>; onReor
         ><Icon name="rec" size={9} /></button>}
         <button
           className="tbtn grab"
-          data-info="Grab: save what this track just played into the Bank (or press G)"
+          data-info="Grab: save what this track just played into the Bank (or press N)"
           onClick={e => { e.stopPropagation(); void grab(trackId) }}
         ><Icon name="grab" size={10} /></button>
         <button

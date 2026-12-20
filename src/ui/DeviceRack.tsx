@@ -6,7 +6,7 @@ import React, { useRef, useState, useEffect } from 'react'
 import * as Y from 'yjs'
 import { DRUM_PADS, clamp } from '../types'
 import {
-  trackById, setInstParam, setInstrument, addFx, removeFx, moveFx, setFxParam, setFxOn,
+  trackById, setInstParam, setInstrument, assignKitbashLayers, assignDrumKit, addFx, removeFx, moveFx, setFxParam, setFxOn,
   setInstOut, setFxOut,
   addLfo, removeLfo, setLfoField, addLfoTarget, removeLfoTarget, lfoTargetList,
   addMidiFx, removeMidiFx, setMidiFxParam, setMidiFxOn, midifxOf,
@@ -27,6 +27,8 @@ import { INST_PRESETS, DRUM_KITS } from '../packs'
 import { engine } from '../audio/engine'
 import { saveUserPreset } from '../userlib'
 import { loadBankOntoDrums } from './bankdrop'
+import { KitbashPanel } from './Kitbash'
+import { padNamesOf } from '../audio/pads'
 import { importSampleFile, startSampleRecording, stopSampleRecording, isRecordingSample } from '../audio/samples'
 import { Icon } from './icons'
 import { promptDialog } from './dialogs'
@@ -183,6 +185,28 @@ function LfoCard({ trackId, track, lfo }: { trackId: string; track: Y.Map<any>; 
   )
 }
 
+/** Drum track: swap between the Drum Kit and Kitbash. Sampled Drum Kit pads
+ *  move onto Kitbash layer 1 of the same pads (and back), so nothing loaded
+ *  is lost; one undo step each way. */
+function switchDrumMachine(trackId: string, inst: Y.Map<any>, to: string) {
+  const from = inst.get('type') as string
+  if (from === to) return
+  const carry: { pad: number; id: string; name: string }[] = []
+  if (from === 'drum') {
+    const ps = inst.get('padSamples') as Y.Map<string> | undefined
+    const pn = inst.get('padNames') as Y.Map<string> | undefined
+    ps?.forEach((id, k) => carry.push({ pad: +k, id, name: pn?.get(k) || 'Sample' }))
+  } else {
+    const ls = inst.get('layers') as Y.Map<string> | undefined
+    const ln = inst.get('layerNames') as Y.Map<string> | undefined
+    ls?.forEach((id, k) => { const [p, l] = k.split('.').map(Number); if (l === 0 && p < DRUM_PADS.length) carry.push({ pad: p, id, name: ln?.get(k) || 'Sample' }) })
+  }
+  setInstrument(trackId, to, defaultsFor(instSchema(to).params), to === 'kitbash' ? 'Switch to Kitbash' : 'Switch to Drum Kit')
+  if (!carry.length) return
+  if (to === 'kitbash') assignKitbashLayers(trackId, carry.map(c => ({ pad: c.pad, layer: 0, sampleId: c.id, name: c.name })), 'Carry pad samples')
+  else assignDrumKit(trackId, carry.map(c => ({ pad: c.pad, sampleId: c.id, name: c.name })), 'Carry pad samples')
+}
+
 function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any> }) {
   const inst = track.get('inst') as Y.Map<any>
   const type = inst.get('type') as string
@@ -230,10 +254,21 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
             data-info="Swap the instrument module (resets its knobs)"
             onChange={e => setInstrument(trackId, e.target.value, defaultsFor(instSchema(e.target.value).params), `Instrument: ${e.target.value}`)}
           >
-            {INSTRUMENTS.filter(i => i.type !== 'drum' && i.type !== 'audiobus').map(i => <option key={i.type} value={i.type}>{i.label}</option>)}
+            {INSTRUMENTS.filter(i => i.type !== 'drum' && i.type !== 'kitbash' && i.type !== 'audiobus').map(i => <option key={i.type} value={i.type}>{i.label}</option>)}
           </select>
         )}
-        {kind !== 'audio' && (
+        {kind === 'drum' && (
+          <select
+            className="device-select"
+            value={type === 'kitbash' ? 'kitbash' : 'drum'}
+            data-info="Drum Kit: 8 synthesized pads (drop samples to replace them). Kitbash: 16 pads × 4 layered samples."
+            onChange={e => switchDrumMachine(trackId, inst, e.target.value)}
+          >
+            <option value="drum">Drum Kit</option>
+            <option value="kitbash">Kitbash</option>
+          </select>
+        )}
+        {kind !== 'audio' && type !== 'kitbash' && (
           <select
             className="device-select"
             value=""
@@ -256,7 +291,9 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
 
       {(type === 'sampler' || type === 'ksampler' || type === 'granular') && <SamplerControls trackId={trackId} inst={inst} />}
 
-      {kind === 'drum' ? (
+      {type === 'kitbash' ? (
+        <KitbashPanel trackId={trackId} inst={inst} />
+      ) : kind === 'drum' ? (
         <div className="drum-panel"
           onDragOver={e => { const ty = e.dataTransfer.types; if (ty.includes('stg/drumkit') || ty.includes('stg/bank')) e.preventDefault() }}
           onDrop={e => {
@@ -635,7 +672,7 @@ function DuckSource({ trackId, fxId, fx }: { trackId: string; fxId: string; fx: 
       if (t.get('kind') === 'bus' || tid === trackId) return   // buses play no notes; self-trigger is meaningless
       const nm = t.get('name') as string
       items.push({ label: ((src === tid && pitch < 0) ? '• ' : '') + `${nm} — any note`, fn: () => setDuckSource(trackId, fxId, tid, -1) })
-      if (t.get('kind') === 'drum') DRUM_PADS.forEach((pn, i) =>
+      if (t.get('kind') === 'drum') padNamesOf(t).forEach((pn, i) =>
         items.push({ label: ((src === tid && pitch === i) ? '• ' : '') + `${nm} · ${pn} pad`, fn: () => setDuckSource(trackId, fxId, tid, i) }))
     })
     openMenu(e, items)

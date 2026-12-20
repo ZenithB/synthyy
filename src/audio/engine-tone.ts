@@ -18,7 +18,7 @@ import {
   createClip, trackById, returns, ensureReturns, midifxOf, envKeys, envPoints, followOf, scenes, sceneIndex,
   isAudioClip, masterFx, masterAuto, barTicks, beatTicks, timeSig,
 } from '../state/doc'
-import { makeInstrument, makeEffect, setRateBpm, fxNeutral, Inst, Fx } from './devices'
+import { makeInstrument, makeEffect, setRateBpm, fxNeutral, Inst, Fx, kitbashBuffers } from './devices'
 import { instSchema, fxSchema, lfoShapeValue, LFO_DIV_TICKS, LFO_PARAMS, mixSpec, midiFxSchema, valueFromSpec, ParamSpec } from './schema'
 import { getSampleBuffer, onSampleReady } from './samples'
 import { clipAudioBuffer, configureAudioPlayer, audioFieldsFromMap, audioRate } from './audioclip'
@@ -397,6 +397,7 @@ class Engine implements EngineApi {
   private destroyerWorkletReady: Promise<void> | null = null
   private fx4WorkletReady: Promise<void> | null = null
   private grabWorkletReady: Promise<void> | null = null
+  private kitbashWorkletReady: Promise<void> | null = null
   private async ensureMbWorklet() {
     try {
       const ctx = Tone.getContext().rawContext as AudioContext
@@ -409,12 +410,14 @@ class Engine implements EngineApi {
         this.fx4WorkletReady = Promise.all(FX4_WORKLETS.map(u => ctx.audioWorklet.addModule(u))).then(() => {})
       }
       if (!this.grabWorkletReady) this.grabWorkletReady = ctx.audioWorklet.addModule('/sf-grab.js')
+      if (!this.kitbashWorkletReady) this.kitbashWorkletReady = ctx.audioWorklet.addModule('/sf-kitbash.js')
       await this.mbWorkletReady
       await this.fxWorkletReady
       await this.gateWorkletReady
       await this.destroyerWorkletReady
       await this.fx4WorkletReady
       await this.grabWorkletReady
+      await this.kitbashWorkletReady
     } catch { /* best-effort; devices degrade to passthrough/Tone if unavailable */ }
   }
 
@@ -547,8 +550,8 @@ class Engine implements EngineApi {
         const ity = it.get('type')
         if ((ity === 'sampler' || ity === 'ksampler' || ity === 'granular') && it.get('sampleId') === id) {
           this.scheduleRebuildTrack(t.get('id'))
-        } else if (it.get('type') === 'drum') {
-          const ps = it.get('padSamples') as Y.Map<string> | undefined
+        } else if (it.get('type') === 'drum' || it.get('type') === 'kitbash') {
+          const ps = it.get(it.get('type') === 'drum' ? 'padSamples' : 'layers') as Y.Map<string> | undefined
           let used = false
           ps?.forEach(v => { if (v === id) used = true })
           if (used) this.scheduleRebuildTrack(t.get('id'))
@@ -1236,9 +1239,12 @@ class Engine implements EngineApi {
         ps.forEach((sid, k) => { const b = getSampleBuffer(sid); if (b) padBuffers!.set(+k, b) })
       }
     }
+    const layerBuffers = !isFrozenTrack && it.get('type') === 'kitbash'
+      ? kitbashBuffers((it.get('layers') as Y.Map<string> | undefined)?.toJSON())
+      : undefined
     const inst = isFrozenTrack
       ? makeInstrument('audiobus', {})
-      : makeInstrument(it.get('type'), (it.get('params') as Y.Map<number>).toJSON(), buf, padBuffers)
+      : makeInstrument(it.get('type'), (it.get('params') as Y.Map<number>).toJSON(), buf, padBuffers, layerBuffers)
     const fx = this.buildFxList(t, tid, isFrozenTrack)
     // Stereo-preserving strip: pan → volume. We use a RAW StereoPannerNode
     // because Tone.Panner (like Tone.Channel) downmixes stereo input to mono —
@@ -1693,9 +1699,12 @@ class Engine implements EngineApi {
           let rebuild = false
           ev.changes.keys.forEach((_c, key) => {
             if (key === 'out') rec.instOut.volume.rampTo((t.get('inst') as Y.Map<any>).get('out') ?? 0, 0.03)
+            else if (key === 'kbSnaps') { /* stored snapshots: no audio change */ }
             else rebuild = true
           })
           if (rebuild) structural.add(tid)
+        } else if (path[2] === 'layerNames' || path[2] === 'padNames') {
+          /* display names only */
         } else structural.add(tid)
       } else if (path[1] === 'fx') {
         if (path.length >= 4 && path[3] === 'params') {

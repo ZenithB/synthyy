@@ -794,6 +794,20 @@ pub fn build_graph_full(
                 }
             }
         }
+        // kitbash: inst.layers "pad.layer" → slot pad × 4 + layer
+        if t.inst.r#type == "kitbash" {
+            if let Some(ls) = &t.inst.layers {
+                for (k, sid) in ls {
+                    let Some((p, l)) = k.split_once('.') else { continue };
+                    let (Ok(p), Ok(l)) = (p.parse::<u32>(), l.parse::<u32>()) else { continue };
+                    if p < 16 && l < 4 {
+                        if let Some(b) = bank.get(sid) {
+                            inst.set_sample(p * 4 + l, Some(Arc::clone(b)));
+                        }
+                    }
+                }
+            }
+        }
         let ip = inst_params(&t.inst.r#type);
         for (pi, spec) in ip.iter().enumerate() {
             resolver.insert_param(

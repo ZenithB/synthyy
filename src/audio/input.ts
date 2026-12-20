@@ -5,6 +5,7 @@
 
 import { BAR, STEP16, clamp } from '../types'
 import { engine } from './engine'
+import { padCountOf } from './pads'
 import { ui, setUI, toast } from '../state/store'
 import { clips, clipKey, createClip, getClipMap, addNotes, scenes, addScene, trackById, meta } from '../state/doc'
 
@@ -13,7 +14,11 @@ const KEY_SEMI: Record<string, number> = {
   a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11,
   k: 12, o: 13, l: 14, p: 15, ';': 16,
 }
-const DRUM_KEYS: Record<string, number> = { a: 0, s: 1, d: 2, f: 3, g: 4, h: 5, j: 6, k: 7 }
+// pads 1–8 on the home row; Kitbash's pads 9–16 on the row above
+const DRUM_KEYS: Record<string, number> = {
+  a: 0, s: 1, d: 2, f: 3, g: 4, h: 5, j: 6, k: 7,
+  q: 8, w: 9, e: 10, r: 11, t: 12, y: 13, u: 14, i: 15,
+}
 
 let kbdEnabled = true
 export function setKbdEnabled(v: boolean) { kbdEnabled = v }
@@ -71,7 +76,7 @@ export function initKeyboardPiano() {
     if (held.has(key)) return
     if (tid && isDrumTrack(tid)) {
       const pad = DRUM_KEYS[key]
-      if (pad !== undefined) { noteOn(pad, ui.velo, key); e.preventDefault() }
+      if (pad !== undefined && pad < padCountOf(trackById(tid))) { noteOn(pad, ui.velo, key); e.preventDefault() }
       return
     }
     const semi = KEY_SEMI[key]
@@ -99,7 +104,7 @@ function wireMidiAccess(access: any) {
       const [status, d1, d2] = msg.data
       const cmd = status & 0xf0
       const tid = targetTrackId()
-      const pitch = tid && isDrumTrack(tid) ? clamp(d1 - 36, 0, 7) : d1
+      const pitch = tid && isDrumTrack(tid) ? clamp(d1 - 36, 0, padCountOf(trackById(tid)) - 1) : d1
       if (cmd === 0x90 && d2 > 0) noteOn(pitch, d2 / 127)
       else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) noteOff(pitch)
     }

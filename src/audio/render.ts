@@ -13,7 +13,7 @@
 import * as Tone from 'tone'
 import { BAR, PPQ, Note, clamp } from '../types'
 import { exportProject, arrEndTicks, meta as docMeta, ProjectJSON, TrackJSON, ClipJSON, FxJSON } from '../state/doc'
-import { makeInstrument, makeEffect, setRateBpm, Inst, Fx } from './devices'
+import { makeInstrument, makeEffect, setRateBpm, Inst, Fx, kitbashBuffers } from './devices'
 import { instSchema, fxSchema, mixSpec, lfoShapeValue, LFO_DIV_TICKS, LFO_PARAMS, midiFxSchema, valueFromSpec } from './schema'
 import { applyMidiFx } from './midifx'
 import { getSampleBuffer } from './samples'
@@ -83,8 +83,8 @@ type OffTrack = {
 // Tone.PluckSynth (Karplus-Strong) throws AbortError inside an OfflineAudioContext,
 // which kills the whole render. Substitute an offline-safe plucky synth so the
 // bounce still completes; Record Output captures the real PluckSynth live.
-function makeOffInstrument(type: string, params: Record<string, number>, buf?: AudioBuffer, padBuffers?: Map<number, AudioBuffer>): Inst {
-  if (type !== 'pluck') return makeInstrument(type, params, buf, padBuffers)
+function makeOffInstrument(type: string, params: Record<string, number>, buf?: AudioBuffer, padBuffers?: Map<number, AudioBuffer>, layerBuffers?: Map<number, AudioBuffer>): Inst {
+  if (type !== 'pluck') return makeInstrument(type, params, buf, padBuffers, layerBuffers)
   const out = new Tone.Gain(0.9)
   const synth = new Tone.PolySynth(Tone.Synth).connect(out)
   synth.set({ oscillator: { type: 'triangle' }, envelope: { attack: 0.002, decay: 0.45, sustain: 0, release: 0.4 } })
@@ -151,8 +151,11 @@ async function registerOfflineWorklets(project: ProjectJSON, onlyTrack?: TrackJS
   const needGate = all.some(f => f.type === 'gate')
   const needDestroyer = all.some(f => f.type === 'destroyer')
   const need4 = FX4_TYPES.filter(t => all.some(f => f.type === t))
+  const needKitbash = onlyTrack
+    ? onlyTrack.inst?.type === 'kitbash'
+    : project.tracks.some(t => t.inst?.type === 'kitbash')
   const needFx = all.some(f => SF_FX_TYPES.includes(f.type))
-  if (!needMb && !needGate && !needDestroyer && !needFx && need4.length === 0) return
+  if (!needMb && !needGate && !needDestroyer && !needFx && need4.length === 0 && !needKitbash) return
   const ctx = Tone.getContext()
   if (!(ctx.rawContext as any)?.audioWorklet) return
   const load = async (url: string) => {
@@ -170,6 +173,7 @@ async function registerOfflineWorklets(project: ProjectJSON, onlyTrack?: TrackJS
   if (needGate) await load('/sf-gate.js')
   if (needDestroyer) await load('/sf-destroyer.js')
   for (const t of need4) await load(`/sf-${t}.js`)
+  if (needKitbash) await load('/sf-kitbash.js')
   if (needFx) await load('/sf-fx.js')
 }
 
@@ -193,7 +197,8 @@ function buildOffTrack(t: TrackJSON, master: Tone.Volume, returnInputs: Tone.Ton
     padBuffers = new Map()
     for (const [k, sid] of Object.entries(t.inst.padSamples)) { const b = getSampleBuffer(sid); if (b) padBuffers.set(+k, b) }
   }
-  const inst = makeOffInstrument(t.inst.type, t.inst.params, buf, padBuffers)
+  const layerBuffers = t.inst.type === 'kitbash' ? kitbashBuffers(t.inst.layers) : undefined
+  const inst = makeOffInstrument(t.inst.type, t.inst.params, buf, padBuffers, layerBuffers)
   const fx: OffFx[] = []
   t.fx.forEach(f => {
     if (!f.on) return
@@ -765,6 +770,30 @@ async function renderTrackTap(
     rendered = await Tone.Offline(build, durSec, 2, OUT_SR)
   }
   return rendered.get() as AudioBuffer
+}
+
+/**
+ * Render ONE note of a track through its whole device chain (instrument +
+ * effects, pre-pan/fader), offline — the "Flatten pad" and "Grab Note"
+ * source. Nothing else in the song plays, so the result is clean even when
+ * the track was buried in a busy mix. Returns the raw render (the caller
+ * trims); null if the track doesn't exist.
+ */
+export async function renderTrackNote(trackId: string, pitch: number, vel: number, maxSec = 4, holdSec = 0.25): Promise<{ channels: Float32Array[]; sampleRate: number } | null> {
+  const project = exportProject() as unknown as ProjectJSON
+  const t = project.tracks.find(x => (x.id ?? x.name) === trackId)
+  if (!t) return null
+  const bpm = project.meta.bpm || 120
+  const ticksPerSec = (bpm / 60) * PPQ
+  const lengthTicks = Math.ceil(maxSec * ticksPerSec)
+  const clip: ClipJSON = {
+    name: 'note', color: 0, len: lengthTicks,
+    notes: { n: { p: pitch, s: 0, d: Math.max(1, Math.round(holdSec * ticksPerSec)), v: vel, pr: 1 } as any },
+  }
+  const buf = await renderTrackTap(project, t, lengthTicks, clip)
+  const channels: Float32Array[] = []
+  for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) channels.push(buf.getChannelData(c).slice())
+  return { channels, sampleRate: buf.sampleRate }
 }
 
 /** Slice the second `loopSec` seconds out of a two-pass render (steady state). */

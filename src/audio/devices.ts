@@ -9,6 +9,7 @@ import { WAVES, DELAY_FRACTIONS, DUCK_DIV_TICKS, EQ7_BANDS, EQ7_FREQS, eq7BandTy
 import { snapToScale, getScale } from '../theory'
 import { meta } from '../state/doc'
 import { clamp } from '../types'
+import { getSampleBuffer } from './samples'
 
 /** Project scale → root-relative pitch-class bitmask (bit n = degree n allowed). */
 const scaleMask = (scaleId: string) => getScale(scaleId).ivs.reduce((m, iv) => m | (1 << (((iv % 12) + 12) % 12)), 0)
@@ -465,6 +466,61 @@ function makeDrum(p: Record<string, number>, padBuffers?: Map<number, AudioBuffe
   }
 }
 
+/** Kitbash slot of a pad's layer (pad × 4 + layer); see public/sf-kitbash.js. */
+export const KB_PADS = 16
+export const KB_LAYERS = 4
+export const kbSlot = (pad: number, layer: number) => pad * KB_LAYERS + layer
+/** inst.layers keys are "pad.layer" (e.g. "3.1") → sample id. */
+export const kbKey = (pad: number, layer: number) => `${pad}.${layer}`
+export function parseKbKey(k: string): { pad: number; layer: number } | null {
+  const m = /^(\d+)\.(\d+)$/.exec(k)
+  if (!m) return null
+  const pad = +m[1], layer = +m[2]
+  return pad < KB_PADS && layer < KB_LAYERS ? { pad, layer } : null
+}
+/** Decoded buffers for a kitbash `layers` map, keyed by slot (missing or
+ *  still-decoding samples are skipped; the engine rebuilds when they land). */
+export function kitbashBuffers(layers?: Record<string, string>): Map<number, AudioBuffer> {
+  const out = new Map<number, AudioBuffer>()
+  for (const [k, sid] of Object.entries(layers ?? {})) {
+    const pl = parseKbKey(k)
+    const b = pl && sid ? getSampleBuffer(sid) : undefined
+    if (pl && b) out.set(kbSlot(pl.pad, pl.layer), b)
+  }
+  return out
+}
+
+// Kitbash: one AudioWorklet (sf-kitbash) runs all 16 pads × 4 layers. Samples
+// are copied into the worklet once per build (slot = pad × 4 + layer); hits
+// carry their context time so the worklet starts them on the exact frame,
+// live and in exports (Tone's offline clock schedules everything before
+// rendering starts). Without the worklet module the device is silent.
+function makeKitbash(p: Record<string, number>, layerBuffers?: Map<number, AudioBuffer>): Inst {
+  const out = new Tone.Gain(1)
+  let node: AudioWorkletNode | null = null
+  try {
+    node = Tone.getContext().createAudioWorkletNode('sf-kitbash', {
+      numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+      processorOptions: { init: p },
+    }) as unknown as AudioWorkletNode
+    Tone.connect(node as unknown as Tone.ToneAudioNode, out)
+    layerBuffers?.forEach((buf, slot) => {
+      const l = buf.getChannelData(0).slice()
+      const r = buf.numberOfChannels > 1 ? buf.getChannelData(1).slice() : null
+      node!.port.postMessage({ sample: { slot, l, r, sr: buf.sampleRate } }, r ? [l.buffer, r.buffer] : [l.buffer])
+    })
+  } catch { node = null }
+  const hit = (pad: number, time: number, vel: number) => node?.port.postMessage({ trig: { pad, vel, t: time } })
+  return {
+    out,
+    set: (k, v) => node?.port.postMessage({ k, v }),
+    noteOn: (pp, vel) => hit(pp, liveTime(), vel),
+    noteOff: () => {},
+    trigger: (pp, _dur, time, vel) => hit(pp, time, vel),
+    dispose: () => { try { node?.disconnect() } catch { /* ok */ } out.dispose() },
+  }
+}
+
 function makeSampler(p: Record<string, number>, buffer?: AudioBuffer): Inst {
   const out = new Tone.Gain(0.9)
   let tune = p.tune ?? 0
@@ -657,7 +713,7 @@ function makeAudioBus(): Inst {
   return { out: bus, set: () => {}, noteOn: () => {}, noteOff: () => {}, trigger: () => {}, dispose: () => bus.dispose() }
 }
 
-export function makeInstrument(type: string, params: Record<string, number>, buffer?: AudioBuffer, padBuffers?: Map<number, AudioBuffer>): Inst {
+export function makeInstrument(type: string, params: Record<string, number>, buffer?: AudioBuffer, padBuffers?: Map<number, AudioBuffer>, layerBuffers?: Map<number, AudioBuffer>): Inst {
   switch (type) {
     case 'fm': return makeFm(params)
     case 'mono': return makeMono(params)
@@ -669,6 +725,7 @@ export function makeInstrument(type: string, params: Record<string, number>, buf
     case 'granular': return makeGranular(params, buffer)
     case 'audiobus': return makeAudioBus()
     case 'drum': return makeDrum(params, padBuffers)
+    case 'kitbash': return makeKitbash(params, layerBuffers)
     default: return makePoly(params)
   }
 }

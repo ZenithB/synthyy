@@ -8,6 +8,7 @@ pub mod duo;
 pub mod fm;
 pub mod granular;
 pub mod keys;
+pub mod kitbash;
 pub mod ksampler;
 pub mod mono;
 pub mod pluck;
@@ -17,9 +18,9 @@ pub mod sampler;
 use crate::traits::InstrumentDsp;
 
 /// All frozen instrument type strings, registry order.
-pub const INSTRUMENT_TYPES: [&str; 11] = [
+pub const INSTRUMENT_TYPES: [&str; 12] = [
     "poly", "duo", "fm", "mono", "pluck", "keys", "sampler", "ksampler", "granular", "drum",
-    "audiobus",
+    "audiobus", "kitbash",
 ];
 
 pub fn make_instrument(type_: &str) -> Option<Box<dyn InstrumentDsp>> {
@@ -34,6 +35,7 @@ pub fn make_instrument(type_: &str) -> Option<Box<dyn InstrumentDsp>> {
         "ksampler" => Box::new(ksampler::KsamplerInst::new()),
         "granular" => Box::new(granular::GranularInst::new()),
         "drum" => Box::new(drum::DrumInst::new()),
+        "kitbash" => Box::new(kitbash::KitbashInst::new()),
         // audiobus stays a silence "instrument": bus/audio input is wired by
         // the engine outside the InstrumentDsp (RUST_ARCH.md track chain).
         "audiobus" => Box::new(audiobus::AudiobusInst::new()),

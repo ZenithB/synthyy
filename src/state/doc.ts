@@ -72,7 +72,7 @@ export type MidiFxJSON = { id?: string; type: string; on: boolean; params: Recor
 export type ReturnJSON = { id?: string; name: string; fxType: string; params: Record<string, number>; gain: number }
 export type TrackJSON = {
   id?: string; name: string; color: number; kind: TrackKind
-  inst: { type: string; params: Record<string, number>; sampleId?: string; sampleName?: string; out?: number; padSamples?: Record<string, string>; padNames?: Record<string, string> }
+  inst: { type: string; params: Record<string, number>; sampleId?: string; sampleName?: string; out?: number; padSamples?: Record<string, string>; padNames?: Record<string, string>; layers?: Record<string, string>; layerNames?: Record<string, string>; kbSnaps?: Record<string, Record<string, number>> }
   fx: FxJSON[]
   gain: number; pan: number; mute: boolean; solo: boolean
   sendA?: number; sendB?: number
@@ -223,6 +223,15 @@ function yTrack(t: TrackJSON) {
     for (const [k, v] of Object.entries(t.inst.padNames ?? {})) pnm.set(k, v)
     inst.set('padNames', pnm)
   }
+  if (t.inst.layers && Object.keys(t.inst.layers).length) {
+    const lm = new Y.Map<string>()
+    for (const [k, v] of Object.entries(t.inst.layers)) lm.set(k, v)
+    inst.set('layers', lm)
+    const lnm = new Y.Map<string>()
+    for (const [k, v] of Object.entries(t.inst.layerNames ?? {})) lnm.set(k, v)
+    inst.set('layerNames', lnm)
+  }
+  if (t.inst.kbSnaps && Object.keys(t.inst.kbSnaps).length) inst.set('kbSnaps', t.inst.kbSnaps)
   m.set('inst', inst)
   const fxArr = new Y.Array<Y.Map<any>>()
   fxArr.push(t.fx.map(yFx))
@@ -1045,6 +1054,59 @@ export function setDrumPadSample(trackId: string, pad: number, sampleId: string 
   })
 }
 
+/** Kitbash: put samples on pad layers ("pad.layer" keys) in one undoable
+ *  step; sampleId null clears that layer. */
+export function assignKitbashLayers(trackId: string, assigns: { pad: number; layer: number; sampleId: string | null; name?: string }[], label = 'Kitbash layer') {
+  mutate(label, () => {
+    const t = trackById(trackId); if (!t) return
+    const inst = t.get('inst') as Y.Map<any>
+    let lm = inst.get('layers') as Y.Map<string> | undefined
+    let ln = inst.get('layerNames') as Y.Map<string> | undefined
+    for (const a of assigns) {
+      const key = `${a.pad}.${a.layer}`
+      if (a.sampleId) {
+        if (!lm) { lm = new Y.Map<string>(); inst.set('layers', lm) }
+        if (!ln) { ln = new Y.Map<string>(); inst.set('layerNames', ln) }
+        lm.set(key, a.sampleId)
+        ln.set(key, a.name ?? 'Sample')
+      } else {
+        lm?.delete(key)
+        ln?.delete(key)
+      }
+    }
+  })
+}
+
+/** Kitbash snapshots: the whole param map stored under a letter, recalled
+ *  in one undoable step (saved with the project). */
+export function saveKitbashSnap(trackId: string, slot: string) {
+  mutate(`Save snapshot ${slot}`, () => {
+    const t = trackById(trackId); if (!t) return
+    const inst = t.get('inst') as Y.Map<any>
+    const params = Object.fromEntries((inst.get('params') as Y.Map<number>).entries())
+    const prev = (inst.get('kbSnaps') as Record<string, Record<string, number>> | undefined) ?? {}
+    inst.set('kbSnaps', { ...prev, [slot]: params })
+  })
+}
+export function recallKitbashSnap(trackId: string, slot: string): boolean {
+  const t = trackById(trackId)
+  const snap = (t?.get('inst') as Y.Map<any> | undefined)?.get('kbSnaps')?.[slot] as Record<string, number> | undefined
+  if (!t || !snap) return false
+  mutate(`Recall snapshot ${slot}`, () => {
+    const params = (t.get('inst') as Y.Map<any>).get('params') as Y.Map<number>
+    for (const [k, v] of Object.entries(snap)) if (params.get(k) !== v) params.set(k, v)
+  })
+  return true
+}
+/** Set many instrument params in one undoable step (Mutate). */
+export function setInstParams(trackId: string, values: Record<string, number>, label: string) {
+  mutate(label, () => {
+    const t = trackById(trackId); if (!t) return
+    const params = (t.get('inst') as Y.Map<any>).get('params') as Y.Map<number>
+    for (const [k, v] of Object.entries(values)) params.set(k, v)
+  })
+}
+
 /** Map a whole sampled kit onto a drum track's pads in one undoable step. */
 export function assignDrumKit(trackId: string, assigns: { pad: number; sampleId: string | null; name: string; tune?: number }[], label = 'Load drum kit') {
   mutate(label, () => {
@@ -1424,6 +1486,14 @@ export function exportProject(): ProjectJSON {
         const pnm = inst.get('padNames') as Y.Map<string> | undefined
         instJson.padNames = pnm ? Object.fromEntries(pnm.entries()) : {}
       }
+      const lym = inst.get('layers') as Y.Map<string> | undefined
+      if (lym && lym.size) {
+        instJson.layers = Object.fromEntries(lym.entries())
+        const lnm = inst.get('layerNames') as Y.Map<string> | undefined
+        instJson.layerNames = lnm ? Object.fromEntries(lnm.entries()) : {}
+      }
+      const snaps = inst.get('kbSnaps') as Record<string, Record<string, number>> | undefined
+      if (snaps && Object.keys(snaps).length) instJson.kbSnaps = snaps
       const lfos = (t.get('lfos') as Y.Array<Y.Map<any>> | undefined)?.toArray().map(l => ({
         id: l.get('id'), on: l.get('on'), shape: l.get('shape'), sync: l.get('sync'), rate: l.get('rate'),
         hz: l.get('hz'), depth: l.get('depth'), phase: l.get('phase'), dest: l.get('dest'), fxId: l.get('fxId'), pkey: l.get('pkey'),

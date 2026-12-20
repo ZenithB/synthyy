@@ -94,6 +94,41 @@ function drumParams(): ParamSpec[] {
   return out
 }
 
+// Kitbash: 16 pads × 4 layers (public/sf-kitbash.js). Pad params p{i}_*,
+// layer params p{i}l{j}_*. Labels carry the pad number so automation and LFO
+// target menus read "Pad 3 Tune", "Pad 3 L2 Decay".
+export const KB_PAD_COUNT = 16
+export const KB_LAYER_COUNT = 4
+export const KB_MODES = ['Stack', 'Velocity', 'Cycle', 'Random']
+export const KB_CHOKES = ['Off', '1', '2', '3', '4']
+const fmtSt = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}st`
+function kitbashParams(): ParamSpec[] {
+  const out: ParamSpec[] = []
+  for (let i = 0; i < KB_PAD_COUNT; i++) {
+    const n = `Pad ${i + 1}`
+    out.push(
+      { key: `p${i}_level`, label: `${n} Level`, min: -24, max: 6, def: 0, fmt: fmtDb },
+      { key: `p${i}_pan`, label: `${n} Pan`, min: -1, max: 1, def: 0, fmt: v => (Math.abs(v) < 0.005 ? 'C' : `${v < 0 ? 'L' : 'R'}${Math.round(Math.abs(v) * 100)}`) },
+      { key: `p${i}_tune`, label: `${n} Tune`, min: -24, max: 24, def: 0, fmt: fmtSt },
+      { key: `p${i}_tone`, label: `${n} Tone`, min: -1, max: 1, def: 0, fmt: v => (Math.abs(v) < 0.005 ? 'Open' : v < 0 ? `Dark ${Math.round(-v * 100)}` : `Thin ${Math.round(v * 100)}`) },
+      { key: `p${i}_drive`, label: `${n} Drive`, min: 0, max: 1, def: 0, fmt: fmtPct },
+      { key: `p${i}_choke`, label: `${n} Choke`, min: 0, max: 4, def: 0, int: true, steps: KB_CHOKES },
+      { key: `p${i}_mode`, label: `${n} Mode`, min: 0, max: 3, def: 0, int: true, steps: KB_MODES },
+    )
+    for (let j = 0; j < KB_LAYER_COUNT; j++) {
+      const ln = `${n} L${j + 1}`
+      out.push(
+        { key: `p${i}l${j}_level`, label: `${ln} Level`, min: -60, max: 6, def: 0, fmt: v => (v <= -60 ? 'Off' : fmtDb(v)) },
+        { key: `p${i}l${j}_tune`, label: `${ln} Tune`, min: -24, max: 24, def: 0, fmt: fmtSt },
+        { key: `p${i}l${j}_start`, label: `${ln} Start`, min: 0, max: 0.95, def: 0, fmt: fmtPct },
+        { key: `p${i}l${j}_delay`, label: `${ln} Delay`, min: 0, max: 0.05, def: 0, fmt: v => `${(v * 1000).toFixed(1)}ms` },
+        { key: `p${i}l${j}_decay`, label: `${ln} Decay`, min: 0.01, max: 4, def: 4, exp: true, fmt: v => (v >= 3.99 ? 'Full' : fmtSec(v)) },
+      )
+    }
+  }
+  return out
+}
+
 export const INSTRUMENTS: InstrumentSchema[] = [
   {
     type: 'poly', label: 'Analog Poly', icon: 'wave',
@@ -192,6 +227,9 @@ export const INSTRUMENTS: InstrumentSchema[] = [
     ],
   },
   { type: 'drum', label: 'Drum Kit', icon: 'drum', params: drumParams() },
+  // Layered 16-pad sampler drum machine (public/sf-kitbash.js). Lives on drum
+  // tracks next to the Drum Kit; samples come from inst.layers ("pad.layer").
+  { type: 'kitbash', label: 'Kitbash', icon: 'kitbash', params: kitbashParams() },
   { type: 'audiobus', label: 'Audio', icon: 'sampler', params: [] },
 ]
 

@@ -233,14 +233,16 @@ class NativeEngine implements EngineApi {
   private samplesDirty = false
 
   /** Every sampleId the doc references: sampler/ksampler/granular inst
-   *  samples, drum padSamples, and session/arrangement audio clips. */
+   *  samples, drum padSamples, Kitbash layers, and session/arrangement
+   *  audio clips. */
   private collectSampleIds(): string[] {
     const p = exportProject() as any
     const ids = new Set<string>()
     for (const t of p.tracks ?? []) {
       if (t.inst?.sampleId) ids.add(t.inst.sampleId)
-      const ps = t.inst?.padSamples
-      if (ps) for (const sid of Object.values(ps)) { if (sid) ids.add(sid as string) }
+      for (const m of [t.inst?.padSamples, t.inst?.layers]) {
+        if (m) for (const sid of Object.values(m)) { if (sid) ids.add(sid as string) }
+      }
     }
     const scanClip = (c: any) => { if (c?.audio?.sampleId) ids.add(c.audio.sampleId) }
     for (const c of Object.values(p.clips ?? {})) scanClip(c)

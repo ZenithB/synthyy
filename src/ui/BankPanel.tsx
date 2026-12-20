@@ -190,7 +190,7 @@ function Editor({ bank, slot }: { bank: Bank; slot: number }) {
   }, [src, edit])
   const dirty = JSON.stringify(edit) !== JSON.stringify(NEUTRAL_EDIT)
 
-  if (!s) return <div className="bank-editor empty">Select a filled slot to edit it. Press <b>G</b> to grab the selected track, or use Grab Master above.</div>
+  if (!s) return <div className="bank-editor empty">Select a filled slot to edit it. Press <b>N</b> to grab the selected track, or use Grab Master above.</div>
   if (!src) return <div className="bank-editor empty">Loading…</div>
 
   const change = (patch: Partial<SampleEdit>, record = true) => {
@@ -317,7 +317,7 @@ export function BankPanel() {
     } },
   ]
   return (
-    <div className="bank" onKeyDown={e => e.stopPropagation()}>
+    <div className="bank">
       <div className="panel-head">
         <span>Bank</span>
         <select className="device-select bank-pick" value={bank.id} onChange={e => { setCurrentBank(e.target.value); setUI({ bankSel: 0 }) }}
@@ -336,7 +336,7 @@ export function BankPanel() {
         </div>
         <div className="bank-grab-row">
           <button className="bbtn primary" onClick={() => void grab('master')}
-            data-info="Grab what the master just played (G grabs the selected track, Shift+G the master)">
+            data-info="Grab what the master just played (N grabs the selected track, Shift+N the master)">
             <Icon name="grab" size={12} /> Grab master
           </button>
           <button className={`bbtn ${recording ? 'rec-on' : ''}`} onClick={toggleRec}
@@ -358,9 +358,10 @@ export function BankPanel() {
   )
 }
 
-/** Hotkeys: G grabs the selected track (or the master), Shift+G the master. */
+/** Hotkeys: N grabs the selected track (or the master), Shift+N the master.
+ *  (G and the other letter keys already play notes and drum pads.) */
 export function grabHotkey(e: KeyboardEvent): boolean {
-  if (e.key.toLowerCase() !== 'g' || e.ctrlKey || e.metaKey || e.altKey) return false
+  if (e.key.toLowerCase() !== 'n' || e.ctrlKey || e.metaKey || e.altKey) return false
   void grab(e.shiftKey || !ui.selTrackId ? 'master' : ui.selTrackId)
   return true
 }
