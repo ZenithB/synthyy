@@ -12,8 +12,9 @@
 // later. A re-push while playing resumes transport/clips at the position.
 //
 // Honest no-ops in this v1 (the UI degrades gracefully on each):
-//   • audition / auditionPitches / auditionSample / preloadSample — resolve
-//     without sound (library previews need a native preview lane later).
+//   • audition / auditionPitches / preloadSample — resolve without sound
+//     (instrument previews need native voices). auditionSample and the Bank's
+//     previews DO play, through the native preview lane (previewPcm).
 //   • freezeTrack — toasts; freezing exists to save webaudio CPU and is not
 //     needed on the native engine. isFrozen/isFreezing are always false.
 //   • getSpectrum / getWaveform → empty arrays; getPitchHz → 0 (no master
@@ -35,7 +36,7 @@ import {
 import { getAudioPrefs } from './prefs'
 import { getSampleBuffer, onSampleReady } from './samples'
 import { setUI, toast, ui } from '../state/store'
-import { nativeIo, nativeOutputPrefs } from './native'
+import { nativeIo, nativeOutputPrefs, b64ToF32 } from './native'
 import type { EngineApi, EngineMode, PerfStats, GrabWindow } from './engine-api'
 
 type NativeSnapshot = {
@@ -732,13 +733,52 @@ class NativeEngine implements EngineApi {
 
   async audition(_type: string, _params: Record<string, number>) { /* no-op */ }
   async auditionPitches(_type: string, _params: Record<string, number>, _chords: number[][], _chordDur?: number) { /* no-op */ }
-  async auditionSample(_sampleId: string) { /* no-op */ }
+  private auditionId: string | null = null
+  async auditionSample(sampleId: string) {
+    // click again = stop (mirrors the browser engine)
+    if (this.auditionId === sampleId) { this.stopAudition(); return }
+    await this.ensureStarted()
+    let buf = getSampleBuffer(sampleId)
+    for (let i = 0; !buf && i < 30; i++) { await new Promise(r => setTimeout(r, 100)); buf = getSampleBuffer(sampleId) }
+    if (!buf) return
+    const n = Math.min(buf.length, Math.round(buf.sampleRate * 10))
+    const l = buf.getChannelData(0).slice(0, n)
+    const r = buf.numberOfChannels > 1 ? buf.getChannelData(1).slice(0, n) : null
+    this.auditionId = sampleId
+    this.previewPcm(r ? [l, r] : [l], buf.sampleRate)
+    const id = sampleId
+    setTimeout(() => { if (this.auditionId === id) this.auditionId = null }, (n / buf.sampleRate) * 1000 + 200)
+  }
 
   // ---------------- Grab + raw previews ----------------
-  async grabTap(_target: string): Promise<GrabWindow | null> { return null }
-  previewPcm(_channels: Float32Array[], _sampleRate: number) { /* native preview lane: see below */ }
-  stopPreviewPcm() { /* no-op */ }
-  stopAudition() { /* no-op */ }
+  // The rings live in the Rust engine (sf-engine grab.rs) and survive
+  // project re-pushes; previews play after the master chain on the native
+  // output (the device the user picked, ASIO included).
+  async grabTap(target: string): Promise<GrabWindow | null> {
+    if (!this.started) return null
+    try {
+      const g = await nativeIo.grab(target)
+      if (!g || !g.frames) return null
+      return {
+        channels: [b64ToF32(g.l_b64), b64ToF32(g.r_b64)],
+        sampleRate: g.sample_rate,
+        endTicks: g.end_ticks ?? null,
+        bpm: g.bpm,
+      }
+    } catch (e) {
+      console.error('grab failed', e)
+      return null
+    }
+  }
+  previewPcm(channels: Float32Array[], sampleRate: number) {
+    if (!this.started || !channels[0]?.length) return
+    void nativeIo.preview(sampleRate, channels[0], channels[1] ?? null).catch(() => {})
+  }
+  stopPreviewPcm() {
+    if (!this.started) return
+    void nativeIo.preview(this.sampleRate || 48000, new Float32Array(0), null).catch(() => {})
+  }
+  stopAudition() { this.auditionId = null; this.stopPreviewPcm() }
   preloadSample(_sampleId: string) { /* no-op */ }
 
   // ---------------- meters / analysis ----------------

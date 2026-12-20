@@ -294,6 +294,9 @@ pub(crate) struct TrackNode {
     // work buffer: accumulation input for buses, scratch for legacy returns
     buf_l: Vec<f32>,
     buf_r: Vec<f32>,
+    /// Grab ring for this track's post-fader output (set by the engine after
+    /// the build from its registry, so it survives graph rebuilds).
+    pub grab: Option<Arc<crate::grab::GrabRing>>,
 }
 
 impl TrackNode {
@@ -548,6 +551,8 @@ pub struct EngineGraph {
     pub(crate) gen: u64,
     /// Engine rate at build (audio-clip voices convert ticks ↔ samples).
     sample_rate: f32,
+    /// Grab ring for the master (post-limiter), set like `TrackNode::grab`.
+    pub grab_master: Option<Arc<crate::grab::GrabRing>>,
 
     // meta snapshot
     pub sched_params: SchedParams,
@@ -580,7 +585,7 @@ fn stereo_pan(l: f32, r: f32, pan: f32) -> (f32, f32) {
     }
 }
 
-fn track_id(t: &TrackJSON) -> &str {
+pub(crate) fn track_id(t: &TrackJSON) -> &str {
     t.id.as_deref().unwrap_or(&t.name)
 }
 
@@ -1012,6 +1017,7 @@ pub fn build_graph_full(
             audio_mode: Mode::Session,
             buf_l: vec![0.0; MAX_BLOCK],
             buf_r: vec![0.0; MAX_BLOCK],
+            grab: None,
         });
     }
 
@@ -1130,6 +1136,7 @@ pub fn build_graph_full(
         midi_shared,
         gen: graph_gen,
         sample_rate,
+        grab_master: None,
         sched_params,
         bpm,
         launch_q: meta.launch_q,
@@ -1252,6 +1259,13 @@ impl EngineGraph {
         }
 
         let bpm = self.bpm;
+        // transport position after this chunk, for the Grab rings (NaN when
+        // stopped: bar grabs need a running transport)
+        let grab_ticks = if playing {
+            pos_ticks + n as f64 * bpm / 60.0 * 96.0 / self.sample_rate as f64
+        } else {
+            f64::NAN
+        };
         // device-meter release, shared by every meter in this block
         let meter_decay = crate::meters::meter_decay(n, self.sample_rate);
         for oi in 0..self.order.len() {
@@ -1343,6 +1357,9 @@ impl EngineGraph {
                     sq += 0.5 * (l * l + r * r);
                 }
                 self.meters.set_track(i, peak, (sq / n.max(1) as f32).sqrt());
+                if let Some(g) = &tr.grab {
+                    g.write(&self.tmp_l[..n], &self.tmp_r[..n], grab_ticks, bpm);
+                }
                 // buses have no A/B sends (engine-tone wireSends skips them)
                 if is_bus {
                     (ga, gb) = (0.0, 0.0);
@@ -1482,5 +1499,21 @@ impl EngineGraph {
             sq += 0.5 * (out_l[k] * out_l[k] + out_r[k] * out_r[k]);
         }
         self.meters.set_master(peak, (sq / n.max(1) as f32).sqrt());
+        if let Some(g) = &self.grab_master {
+            g.write(&out_l[..n], &out_r[..n], grab_ticks, bpm);
+        }
+    }
+
+    /// Attach Grab rings from `reg` (control thread, right after a build):
+    /// `tracks` pairs each graph track index with its doc id.
+    pub fn attach_grabs(&mut self, reg: &crate::grab::GrabRegistry, tracks: &[(usize, &str)]) {
+        for &(i, id) in tracks {
+            if let Some(tr) = self.tracks.get_mut(i) {
+                tr.grab = Some(reg.ring_for(id));
+            }
+        }
+        self.grab_master = Some(reg.ring_for(crate::grab::GRAB_MASTER));
+        let ids: Vec<&str> = tracks.iter().map(|&(_, id)| id).collect();
+        reg.retain(&ids);
     }
 }

@@ -18,6 +18,7 @@ static ALLOC_GUARD: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisab
 
 pub mod command;
 pub mod engine;
+pub mod grab;
 pub mod graph;
 pub mod meters;
 pub mod metro;
@@ -28,7 +29,8 @@ pub mod scheduler;
 pub mod transport;
 
 pub use command::{Cmd, CmdAddr, CommandResolver};
-pub use engine::{Engine, EngineControl};
+pub use engine::{Engine, EngineControl, PreviewClip};
+pub use grab::{GrabRegistry, GrabRing, GrabWindow, GRAB_MASTER, GRAB_SECONDS};
 pub use graph::{build_graph, DuckRoute, DuckTarget, EngineGraph, SampleBank};
 pub use meters::{EngineSnapshot, MeterBank, TrackMeter};
 pub use midifx::{apply_midi_fx, expand_midi, ARP_DIV_TICKS};

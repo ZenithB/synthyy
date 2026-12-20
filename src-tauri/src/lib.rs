@@ -640,6 +640,66 @@ async fn sample_put_raw(eng: State<'_, EngineState>, request: tauri::ipc::Reques
     Ok(())
 }
 
+#[derive(Serialize)]
+struct GrabDto {
+    sample_rate: u32,
+    frames: usize,
+    /// base64 f32le, oldest frame first
+    l_b64: String,
+    r_b64: String,
+    /// Transport ticks at the last frame; absent while stopped.
+    end_ticks: Option<f64>,
+    bpm: f64,
+}
+
+/// Grab: the last seconds of a track/bus output (doc id) or "master".
+/// `None` when the engine isn't running or the id has no ring.
+#[tauri::command]
+async fn grab_tap(eng: State<'_, EngineState>, target: String) -> Result<Option<GrabDto>, String> {
+    let (win, sr) = {
+        let e = eng.0.lock().map_err(|_| "engine state poisoned")?;
+        let Some(ctl) = e.ctl.as_ref() else { return Ok(None) };
+        (ctl.grab(&target), ctl.sample_rate())
+    };
+    let Some(w) = win else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || GrabDto {
+        sample_rate: sr.round() as u32,
+        frames: w.l.len(),
+        l_b64: encode_f32le_b64(&w.l),
+        r_b64: encode_f32le_b64(&w.r),
+        end_ticks: w.end_ticks,
+        bpm: w.bpm,
+    })
+    .await
+    .map(Some)
+    .map_err(|e| e.to_string())
+}
+
+/// Play raw PCM straight to the output, after the master chain (Bank slot
+/// and sample-browser previews). Body/headers as [`sample_put_raw`] minus
+/// the id; an empty body stops the current preview.
+#[tauri::command]
+async fn preview_pcm_raw(eng: State<'_, EngineState>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let sample_rate: u32 = header(&request, "x-sf-rate")?.parse().map_err(|_| "bad x-sf-rate")?;
+    let channels: usize = header(&request, "x-sf-channels")?.parse().map_err(|_| "bad x-sf-channels")?;
+    if sample_rate == 0 || !(1..=2).contains(&channels) {
+        return Err("sample_rate must be > 0 and channels 1 or 2".into());
+    }
+    let body = raw_body(&request)?;
+    if body.len() % (4 * channels) != 0 {
+        return Err("PCM byte length does not match the channel count".into());
+    }
+    let half = body.len() / channels;
+    let l = f32le(&body[..half]);
+    let r = if channels == 2 { f32le(&body[half..]) } else { Vec::new() };
+    let mut e = eng.0.lock().map_err(|_| "engine state poisoned")?;
+    if let Some(ctl) = e.ctl.as_mut() {
+        let sr = ctl.sample_rate();
+        ctl.play_preview(sf_engine::PreviewClip::new(l, r, sample_rate as f32, sr));
+    }
+    Ok(())
+}
+
 /// Make a user-supplied file name safe on every OS: no path separators,
 /// no Windows-reserved characters or trailing dots/spaces, never empty.
 fn safe_file_name(name: &str) -> String {
@@ -1331,6 +1391,8 @@ pub fn run() {
             engine_snapshot,
             sample_put,
             sample_put_raw,
+            grab_tap,
+            preview_pcm_raw,
             save_download,
             sample_list,
             export_mixdown,
@@ -1382,6 +1444,49 @@ mod tests {
         std::fs::write(&a, b"x").unwrap();
         assert_eq!(unique_path(&dir, "mix.wav"), dir.join("mix (2).wav"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Grab + preview commands through the real dispatcher: with no engine
+    /// running, grab_tap answers "nothing" (null) and previews are accepted
+    /// silently; malformed preview bodies are rejected.
+    #[test]
+    fn grab_and_preview_dispatch_through_ipc() {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        let app = tauri::test::mock_builder()
+            .manage(EngineState(Mutex::new(EngineInner::default())))
+            .invoke_handler(tauri::generate_handler![grab_tap, preview_pcm_raw])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("mock webview");
+        let call = |cmd: &str, body: InvokeBody, headers: &[(&'static str, &str)]| {
+            let mut map = tauri::http::HeaderMap::new();
+            for (k, v) in headers {
+                map.insert(*k, v.parse().unwrap());
+            }
+            tauri::test::get_ipc_response(
+                &webview,
+                tauri::webview::InvokeRequest {
+                    cmd: cmd.into(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }
+                        .parse()
+                        .unwrap(),
+                    body,
+                    headers: map,
+                    invoke_key: tauri::test::INVOKE_KEY.into(),
+                },
+            )
+        };
+        let g = call("grab_tap", InvokeBody::Json(serde_json::json!({ "target": "master" })), &[]).unwrap();
+        assert_eq!(g.deserialize::<Option<serde_json::Value>>().unwrap(), None);
+        let bytes: Vec<u8> = [0.25f32, 0.5, -0.25, -0.5].iter().flat_map(|x| x.to_le_bytes()).collect();
+        let ok = call("preview_pcm_raw", InvokeBody::Raw(bytes), &[("x-sf-rate", "48000"), ("x-sf-channels", "2")]);
+        assert!(ok.is_ok(), "{ok:?}");
+        let bad = call("preview_pcm_raw", InvokeBody::Raw(vec![0u8; 12]), &[("x-sf-rate", "48000"), ("x-sf-channels", "2")]);
+        assert!(bad.is_err());
     }
 
     /// End-to-end through Tauri's real command dispatcher (mock runtime):

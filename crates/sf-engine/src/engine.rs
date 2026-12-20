@@ -30,6 +30,7 @@ use sf_project::project::ProjectJSON;
 use sf_project::ticks_to_seconds;
 
 use crate::command::{Cmd, CommandResolver};
+use crate::grab::{GrabRegistry, GrabWindow};
 use crate::graph::{build_graph_full, EngineGraph, SampleBank};
 use crate::meters::{EngineSnapshot, MeterBank};
 use crate::metro::Metronome;
@@ -47,6 +48,57 @@ const RNG_SEED: u64 = 0x5F3F_9A1B_2C4D_6E7F;
 struct Fired {
     track: usize,
     pitch: u8,
+}
+
+/// A raw-PCM preview (Bank slots, the sample browser): played straight into
+/// the output after the master chain, never grabbed, never recorded. Arrives
+/// pre-built over a ring like graphs; replacing or finishing one hands it to
+/// the off-thread collector, so the callback never frees memory.
+pub struct PreviewClip {
+    l: Vec<f32>,
+    r: Vec<f32>,
+    /// Source frames advanced per output frame (source rate / engine rate).
+    step: f64,
+    pos: f64,
+}
+
+impl PreviewClip {
+    /// `l`/`r` at `src_rate`; an empty clip stops the current preview.
+    pub fn new(l: Vec<f32>, r: Vec<f32>, src_rate: f32, engine_rate: f32) -> Self {
+        let r = if r.len() == l.len() { r } else { l.clone() };
+        Self { l, r, step: (src_rate.max(1.0) / engine_rate.max(1.0)) as f64, pos: 0.0 }
+    }
+
+    /// Mix into out (linear interpolation); false once finished.
+    fn mix(&mut self, out_l: &mut [f32], out_r: &mut [f32]) -> bool {
+        let len = self.l.len();
+        for k in 0..out_l.len() {
+            let i = self.pos as usize;
+            if i + 1 >= len {
+                return false;
+            }
+            let f = (self.pos - i as f64) as f32;
+            out_l[k] += self.l[i] + (self.l[i + 1] - self.l[i]) * f;
+            out_r[k] += self.r[i] + (self.r[i + 1] - self.r[i]) * f;
+            self.pos += self.step;
+        }
+        true
+    }
+}
+
+const PREVIEW_CAPACITY: usize = 4;
+
+/// Hand every track of a fresh graph its (persistent) Grab ring.
+fn attach_grabs(graph: &mut EngineGraph, resolver: &CommandResolver, reg: &GrabRegistry, project: &ProjectJSON) {
+    let pairs: Vec<(usize, &str)> = project
+        .tracks
+        .iter()
+        .filter_map(|t| {
+            let id = crate::graph::track_id(t);
+            resolver.track(id).map(|i| (i as usize, id))
+        })
+        .collect();
+    graph.attach_grabs(reg, &pairs);
 }
 
 pub struct Engine {
@@ -72,6 +124,11 @@ pub struct Engine {
     /// Control-side MIDI-modulation host for the latest built graph.
     midi_host: Option<MidiModHost>,
     graph_gen: u64,
+    grabs: Arc<GrabRegistry>,
+    preview_tx: Producer<Owned<PreviewClip>>,
+    preview_rx: Consumer<Owned<PreviewClip>>,
+    /// Dropping an `Owned` only queues it for the collector — RT-safe.
+    preview: Option<Owned<PreviewClip>>,
 }
 
 impl Engine {
@@ -80,6 +137,7 @@ impl Engine {
         let (cmd_tx, cmd_rx) = RingBuffer::new(CMD_CAPACITY);
         let (graph_tx, graph_rx) = RingBuffer::new(GRAPH_CAPACITY);
         let (pattern_tx, pattern_rx) = RingBuffer::new(PATTERN_CAPACITY);
+        let (preview_tx, preview_rx) = RingBuffer::new(PREVIEW_CAPACITY);
         let mut metro = Metronome::new();
         metro.prepare(sample_rate);
         Self {
@@ -103,6 +161,29 @@ impl Engine {
             pattern_rx,
             midi_host: None,
             graph_gen: 0,
+            grabs: Arc::new(GrabRegistry::new(sample_rate)),
+            preview_tx,
+            preview_rx,
+            preview: None,
+        }
+    }
+
+    /// Queue a raw-PCM preview (single-object mode; see EngineControl).
+    pub fn play_preview(&mut self, clip: PreviewClip) {
+        let owned = Owned::new(&self.collector.handle(), clip);
+        let _ = self.preview_tx.push(owned);
+        self.collector.collect();
+    }
+
+    /// Audio thread: adopt the newest preview and mix the current one.
+    fn mix_preview(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        while let Ok(p) = self.preview_rx.pop() {
+            self.preview = Some(p); // the replaced clip goes to the collector
+        }
+        if let Some(p) = self.preview.as_mut() {
+            if !p.mix(out_l, out_r) {
+                self.preview = None;
+            }
         }
     }
 
@@ -126,8 +207,9 @@ impl Engine {
     /// audio-clip voices are injected from `bank` at build time.
     pub fn load_project_with_bank(&mut self, project: &ProjectJSON, bank: &SampleBank) {
         self.graph_gen += 1;
-        let (graph, resolver, host) =
+        let (mut graph, resolver, host) =
             build_graph_full(project, self.sample_rate, self.expand, bank, self.graph_gen);
+        attach_grabs(&mut graph, &resolver, &self.grabs, project);
         self.transport.set_bpm(graph.bpm);
         self.meters = Arc::clone(&graph.meters);
         self.resolver = resolver;
@@ -144,6 +226,11 @@ impl Engine {
     /// Queue a command for the audio thread (control side).
     pub fn push_cmd(&mut self, cmd: Cmd) -> bool {
         self.cmd_tx.push(cmd).is_ok()
+    }
+
+    /// Grab: the retroactive window of a track id (or `"master"`).
+    pub fn grab(&self, id: &str) -> Option<GrabWindow> {
+        self.grabs.read(id)
     }
 
     /// String→numeric address resolution for the IPC layer.
@@ -195,6 +282,7 @@ impl Engine {
         let (dead_cmd_tx, _) = RingBuffer::new(1);
         let (dead_graph_tx, _) = RingBuffer::new(1);
         let (dead_pattern_tx, _) = RingBuffer::new(1);
+        let (dead_preview_tx, _) = RingBuffer::new(1);
         EngineControl {
             sample_rate: self.sample_rate,
             cmd_tx: std::mem::replace(&mut self.cmd_tx, dead_cmd_tx),
@@ -206,6 +294,8 @@ impl Engine {
             expand: self.expand,
             midi_host: self.midi_host.take(),
             graph_gen: self.graph_gen,
+            grabs: Arc::clone(&self.grabs),
+            preview_tx: std::mem::replace(&mut self.preview_tx, dead_preview_tx),
         }
     }
 
@@ -342,6 +432,10 @@ impl Engine {
         }
         out_l.fill(0.0);
         out_r.fill(0.0);
+        if self.graph.is_none() {
+            self.mix_preview(out_l, out_r);
+            return;
+        }
         let Some(graph) = self.graph.as_mut() else {
             return;
         };
@@ -438,6 +532,7 @@ impl Engine {
             }
             offset += n;
         }
+        self.mix_preview(out_l, out_r);
         self.meters
             .set_playhead(self.transport.ticks(), self.transport.playing());
     }
@@ -459,6 +554,8 @@ pub struct EngineControl {
     expand: ExpandMidi,
     midi_host: Option<MidiModHost>,
     graph_gen: u64,
+    grabs: Arc<GrabRegistry>,
+    preview_tx: Producer<Owned<PreviewClip>>,
 }
 
 impl EngineControl {
@@ -480,8 +577,9 @@ impl EngineControl {
     /// bank so it survives stream restarts; every rebuild re-injects).
     pub fn load_project_with_bank(&mut self, project: &ProjectJSON, bank: &SampleBank) {
         self.graph_gen += 1;
-        let (graph, resolver, host) =
+        let (mut graph, resolver, host) =
             build_graph_full(project, self.sample_rate, self.expand, bank, self.graph_gen);
+        attach_grabs(&mut graph, &resolver, &self.grabs, project);
         let bpm = graph.bpm;
         self.meters = Arc::clone(&graph.meters);
         self.resolver = resolver;
@@ -489,6 +587,18 @@ impl EngineControl {
         let owned = Owned::new(&self.collector.handle(), graph);
         let _ = self.graph_tx.push(owned);
         let _ = self.cmd_tx.push(Cmd::SetTempo { bpm });
+        self.collector.collect();
+    }
+
+    /// Grab: the retroactive window of a track id (or `"master"`).
+    pub fn grab(&self, id: &str) -> Option<GrabWindow> {
+        self.grabs.read(id)
+    }
+
+    /// Queue a raw-PCM preview for the audio callback (an empty clip stops).
+    pub fn play_preview(&mut self, clip: PreviewClip) {
+        let owned = Owned::new(&self.collector.handle(), clip);
+        let _ = self.preview_tx.push(owned); // full ring: drop this click
         self.collector.collect();
     }
 

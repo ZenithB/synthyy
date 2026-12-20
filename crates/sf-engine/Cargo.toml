@@ -13,5 +13,6 @@ basedrop.workspace = true
 arc-swap.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 assert_no_alloc.workspace = true
 sf-render.workspace = true

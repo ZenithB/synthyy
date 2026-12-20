@@ -65,6 +65,15 @@ function f32Body(l: Float32Array, r: Float32Array | null): Uint8Array {
   return out
 }
 
+export type NativeGrab = {
+  sample_rate: number
+  frames: number
+  l_b64: string
+  r_b64: string
+  end_ticks: number | null
+  bpm: number
+}
+
 export const nativeIo = {
   /** Webview-decoded PCM → the native sample bank. */
   samplePut: (id: string, sampleRate: number, l: Float32Array, r: Float32Array | null) =>
@@ -74,6 +83,13 @@ export const nativeIo = {
         'x-sf-rate': String(Math.round(sampleRate)),
         'x-sf-channels': r ? '2' : '1',
       },
+    }),
+  /** Grab: a track's (doc id) or the master's retroactive window. */
+  grab: (target: string) => invoke<NativeGrab | null>('grab_tap', { target }),
+  /** Play raw PCM after the master chain (previews); empty = stop. */
+  preview: (sampleRate: number, l: Float32Array, r: Float32Array | null) =>
+    invoke<void>('preview_pcm_raw', f32Body(l, r), {
+      headers: { 'x-sf-rate': String(Math.round(sampleRate)), 'x-sf-channels': r ? '2' : '1' },
     }),
   /** Save bytes to the user's Downloads folder; resolves to the saved path
    *  (a counter is appended if the name is taken). */
