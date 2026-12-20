@@ -39,4 +39,9 @@ runs:
         # (the runner path has no spaces; quotes would reach cl.exe literally)
         if ($root -match '\s') { throw "ASIO SDK path contains spaces: $root" }
         "CXXFLAGS=/I$root" >> $env:GITHUB_ENV
-        "BINDGEN_EXTRA_CLANG_ARGS=-I$root" >> $env:GITHUB_ENV
+        # bindgen splits this like a POSIX shell (a backslash escapes), so
+        # the path goes in with forward slashes. The runner's MSVC STL also
+        # rejects libclang older than its own minimum (STL1000); bindgen only
+        # PARSES the headers, so Microsoft's documented opt-out is safe.
+        $rootFwd = $root -replace '\\', '/'
+        "BINDGEN_EXTRA_CLANG_ARGS=-I$rootFwd -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $env:GITHUB_ENV
