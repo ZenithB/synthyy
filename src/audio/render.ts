@@ -573,12 +573,15 @@ async function renderBuffer(
     const offTracks: OffTrack[] = []
     project.tracks.forEach((t, idx) => {
       if (target.kind === 'track' && idx !== target.idx) return
-      // muted tracks are silent in the full mix and in any bus they feed
-      if (t.mute && (target.kind === 'mix' || target.kind === 'busstem')) return
+      // muted tracks are silent in the full mix and in any bus they feed —
+      // except their routed pads, which have left the track (live parity)
+      const routedPads = !!t.padOut && Object.values(t.padOut).some(Boolean)
+      if (t.mute && (target.kind === 'mix' || target.kind === 'busstem') && !routedPads) return
       // tracks feed master only on the mix and their own dry stem; on a return/bus
       // stem we want just the wet send, so they reach master only via the bus chain
       const toMaster = target.kind === 'mix' || target.kind === 'track'
       const ot = buildOffTrack(t, master, returnInputs, toMaster, legacyAB)
+      if (t.mute && (target.kind === 'mix' || target.kind === 'busstem')) ot.vol.mute = true
       offTracks.push(ot)
       t.fx.forEach(f => { if (f.on) { const bf = ot.fx.find(x => x.id === (f.id || f.type)); if (bf) wireDuck(f, bf.dev) } })
       // arrangement/loop bounces apply the track's timeline automation lanes
@@ -657,6 +660,35 @@ async function renderBuffer(
         if (ot.json.kind === 'bus') return
         if (aIn) Tone.connect(ot.sendA, aIn)
         if (bIn) Tone.connect(ot.sendB, bIn)
+      })
+    }
+
+    // ---- per-pad outputs (mirrors the live engine's routePadsOf) ----
+    // Mix: master input / past the master chain (limiter) / a bus input. A
+    // track stem keeps its routed pads, dry (they left the track's fx), on
+    // the stem's master; a bus stem keeps only pads routed to that bus; a
+    // return stem has none. A route to a deleted bus stays on the track.
+    {
+      const sink = new Tone.Gain(0)   // drops a pad from this stem
+      const busIn = (busId: string): Tone.ToneAudioNode | null => {
+        const b = offTracks.find(o => o.json.kind === 'bus' && (o.json.id ?? o.json.name) === busId)
+        return b ? b.inst.out : null
+      }
+      offTracks.forEach(ot => {
+        const po = ot.json.padOut
+        if (!po || !ot.inst.routePads) return
+        const routes: (Tone.ToneAudioNode | null)[] = []
+        for (let i = 0; i < 16; i++) {
+          const to = po[String(i)] || ''
+          const bus = to && to !== 'master' && to !== 'post' ? busIn(to) : null
+          if (!to || (to !== 'master' && to !== 'post' && !project.tracks.some(x => x.kind === 'bus' && (x.id ?? x.name) === to))) routes.push(null)
+          // a muted bus isn't built for the mix: its pads go silent, as live
+          else if (target.kind === 'mix') routes.push(to === 'master' ? master : to === 'post' ? limiter : (bus ?? sink))
+          else if (target.kind === 'track') routes.push(to === 'post' ? limiter : master)
+          else if (target.kind === 'busstem') routes.push(to === target.busId ? bus : sink)
+          else routes.push(sink)
+        }
+        ot.inst.routePads(routes)
       })
     }
 

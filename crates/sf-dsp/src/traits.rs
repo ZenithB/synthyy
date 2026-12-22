@@ -30,6 +30,19 @@ pub trait InstrumentDsp: Send {
     fn trigger(&mut self, pitch: u8, dur_sec: f32, vel: f32);
     /// ADDITIVE render: mix into l/r (the track buffer may carry other voices).
     fn process(&mut self, l: &mut [f32], r: &mut [f32]);
+    /// Per-pad outputs (Drum Kit, Kitbash): pads whose bit is set in `mask`
+    /// render ADDITIVELY into `pads_l[pad]` / `pads_r[pad]` instead of l/r.
+    /// Defaulted: instruments without pads ignore the mask.
+    fn process_split(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        _mask: u32,
+        _pads_l: &mut [Vec<f32>],
+        _pads_r: &mut [Vec<f32>],
+    ) {
+        self.process(l, r)
+    }
     /// Load/clear a sample (control path — Arc clone is fine here). Slot 0 is
     /// the instrument's main sample; drum pads use slots 0–7. Defaulted no-op
     /// so non-sampled instruments ignore it.

@@ -358,6 +358,17 @@ impl InstrumentDsp for DrumInst {
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        self.process_split(l, r, 0, &mut [], &mut [])
+    }
+
+    fn process_split(&mut self, l: &mut [f32], r: &mut [f32], mask: u32, pads_l: &mut [Vec<f32>], pads_r: &mut [Vec<f32>]) {
+        // a routed pad needs its buffer; without one it stays on the track
+        let mut mask = mask;
+        for p in 0..PAD_COUNT {
+            if mask & (1 << p) != 0 && (pads_l.len() <= p || pads_r.len() <= p) {
+                mask &= !(1 << p);
+            }
+        }
         let n = l.len().min(r.len());
         let sr = self.sample_rate;
         // block-rate: retune ringing noise filters from the smoothed tune
@@ -369,10 +380,10 @@ impl InstrumentDsp for DrumInst {
                 }
             }
         }
-        for (ls, rs) in l[..n].iter_mut().zip(r[..n].iter_mut()) {
+        for (k, (ls, rs)) in l[..n].iter_mut().zip(r[..n].iter_mut()).enumerate() {
             let mut mix_l = 0.0f32;
             let mut mix_r = 0.0f32;
-            for pad in &mut self.pads {
+            for (pi, pad) in self.pads.iter_mut().enumerate() {
                 pad.tune_sm.next();
                 let gain = pad.level_sm.next();
                 let v = &mut pad.voice;
@@ -438,8 +449,13 @@ impl InstrumentDsp for DrumInst {
                     (m, m)
                 };
                 let e = v.env_next();
-                mix_l += raw_l * e * gain;
-                mix_r += raw_r * e * gain;
+                if mask & (1 << pi) != 0 {
+                    pads_l[pi][k] += raw_l * e * gain;
+                    pads_r[pi][k] += raw_r * e * gain;
+                } else {
+                    mix_l += raw_l * e * gain;
+                    mix_r += raw_r * e * gain;
+                }
             }
             *ls += mix_l;
             *rs += mix_r;

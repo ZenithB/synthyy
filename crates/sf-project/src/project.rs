@@ -262,6 +262,11 @@ pub struct TrackJSON {
     /// busTrackId → send level (sends into user buses).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sends: Option<BTreeMap<String, f64>>,
+    /// Drum Kit / Kitbash per-pad output: pad index → `'master'` | `'post'`
+    /// (past the master chain, into the final limiter) | busTrackId. Absent
+    /// or `''` = the pad plays through its track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad_out: Option<BTreeMap<String, String>>,
     /// Built-in (e.g. the A/B send buses) — cannot be deleted.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_bool_opt")]
     pub locked: Option<bool>,

@@ -317,6 +317,17 @@ impl InstrumentDsp for KitbashInst {
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        self.process_split(l, r, 0, &mut [], &mut [])
+    }
+
+    fn process_split(&mut self, l: &mut [f32], r: &mut [f32], mask: u32, pads_l: &mut [Vec<f32>], pads_r: &mut [Vec<f32>]) {
+        // a routed pad needs its buffer; without one it stays on the track
+        let mut mask = mask;
+        for p in 0..PADS {
+            if mask & (1 << p) != 0 && (pads_l.len() <= p || pads_r.len() <= p) {
+                mask &= !(1 << p);
+            }
+        }
         let sr = self.sr;
         let two_pi = 2.0 * std::f64::consts::PI;
         for i in 0..PADS {
@@ -333,6 +344,8 @@ impl InstrumentDsp for KitbashInst {
         }
         let att = self.att_len;
         let chk = self.choke_len;
+        let mut pad_sum_l = [0.0f64; PADS];
+        let mut pad_sum_r = [0.0f64; PADS];
         for k in 0..l.len().min(r.len()) {
             let mut sum_l = 0.0f64;
             let mut sum_r = 0.0f64;
@@ -383,8 +396,13 @@ impl InstrumentDsp for KitbashInst {
                 if vo.choke > 0 {
                     g *= vo.choke as f64 / chk as f64;
                 }
-                sum_l += xl * g * self.gl[pad];
-                sum_r += xr * g * self.gr[pad];
+                if mask & (1 << pad) != 0 {
+                    pad_sum_l[pad] += xl * g * self.gl[pad];
+                    pad_sum_r[pad] += xr * g * self.gr[pad];
+                } else {
+                    sum_l += xl * g * self.gl[pad];
+                    sum_r += xr * g * self.gr[pad];
+                }
                 vo.age = age + 1;
                 vo.env *= vo.dk;
                 vo.pos = pos + vo.step;
@@ -399,6 +417,16 @@ impl InstrumentDsp for KitbashInst {
             }
             l[k] += sum_l as f32;
             r[k] += sum_r as f32;
+            if mask != 0 {
+                for p in 0..PADS {
+                    if mask & (1 << p) != 0 {
+                        pads_l[p][k] += pad_sum_l[p] as f32;
+                        pads_r[p][k] += pad_sum_r[p] as f32;
+                        pad_sum_l[p] = 0.0;
+                        pad_sum_r[p] = 0.0;
+                    }
+                }
+            }
         }
     }
 

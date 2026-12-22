@@ -954,3 +954,7 @@ button.status-pill.midi-btn { cursor: pointer; }
 .ctl-wrap { display: inline-flex; }
 .power .midi-badge, .tbtn .midi-badge, .slot-play .midi-badge, .scene-play .midi-badge, .track-stop .midi-badge, .transport-btn .midi-badge { top: -5px; right: -6px; }
 .knob .midi-badge { top: -2px; right: 0; }
+.pad-route-badge { position: absolute; left: 3px; bottom: 2px; font-size: 8px; line-height: 1; padding: 2px 3px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 28%, var(--bg1)); color: var(--text); pointer-events: none; max-width: calc(100% - 6px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-pad-route { color: var(--accent); font-size: 9px; }
+.ctx-note { max-width: 260px; padding: 6px 10px; font-size: 11px; line-height: 1.4; color: var(--dim); white-space: normal; }
+.pad, .kb-pad { position: relative; }

@@ -17,6 +17,7 @@ import {
   meta, tracks, clips, arr, clipKey, notesOf, addNote, updateNotes,
   createClip, trackById, returns, ensureReturns, midifxOf, envKeys, envPoints, followOf, scenes, sceneIndex,
   isAudioClip, masterFx, masterAuto, barTicks, beatTicks, timeSig,
+  hasRoutedPads,
 } from '../state/doc'
 import { makeInstrument, makeEffect, setRateBpm, fxNeutral, Inst, Fx, kitbashBuffers } from './devices'
 import { instSchema, fxSchema, lfoShapeValue, LFO_DIV_TICKS, LFO_PARAMS, mixSpec, midiFxSchema, valueFromSpec, ParamSpec } from './schema'
@@ -94,6 +95,8 @@ class Engine implements EngineApi {
   built = new Map<string, BuiltTrack>()
   master!: Tone.Volume
   limiter!: Tone.Limiter
+  /** post-master pad routes: → limiter (and the master meters) */
+  private postMaster!: Tone.Gain
   captureTap!: Tone.Gain // post-limiter tap for "Record Output" (exactly what's heard)
   masterMeter!: Tone.Meter
   arrParts: Array<Tone.Part | Tone.Player> = []
@@ -532,6 +535,13 @@ class Engine implements EngineApi {
     // permanent; buildMasterFx() wires master → [fx…] → limiter and taps the
     // analysers off the chain tail, so the meters/spectrum reflect master fx.
     this.limiter.connect(Tone.getDestination())
+    // pads routed "post-master" skip the master gain + fx and join here, at
+    // the limiter; they also feed the master meters so you can see them
+    this.postMaster = new Tone.Gain(1)
+    this.postMaster.connect(this.limiter)
+    this.postMaster.connect(this.masterMeter)
+    this.postMaster.connect(this.masterFFT)
+    this.postMaster.connect(this.masterWave)
     this.captureTap = new Tone.Gain(1)
     this.limiter.connect(this.captureTap)
     // The mbcomp worklet module MUST be registered before ANY chain builds: an
@@ -1112,6 +1122,8 @@ class Engine implements EngineApi {
     if (this.frozen.has(trackId) || this.freezingIds.has(trackId)) return
     const t = trackById(trackId)
     if (!t || t.get('kind') === 'bus') { toast('Buses can’t be frozen — freeze the tracks feeding them'); return }
+    // a frozen track is one bounced audio stream; pads routed elsewhere can't ride it
+    if (hasRoutedPads(t)) { toast('This track has pads routed to other outputs — set them back to the track to freeze it'); return }
     await this.ensureStarted()
     this.freezingIds.add(trackId)
     this.emit()
@@ -1353,6 +1365,23 @@ class Engine implements EngineApi {
     })
     // 3) the built-in A/B sends feed busA/busB — (re)wire now that buses exist.
     this.built.forEach(rec => this.wireSends(rec))
+    // 4) Drum Kit / Kitbash pads routed off their track
+    this.built.forEach(rec => this.routePadsOf(rec))
+  }
+
+  /** Per-pad outputs: 'master' → the master input, 'post' → past the master
+   *  chain (into the final limiter), a bus id → that bus's input; a missing
+   *  bus or no route → the pad stays on its track. */
+  private routePadsOf(rec: BuiltTrack) {
+    if (!rec.inst.routePads) return
+    const t = trackById(rec.id)
+    const po = t?.get('padOut') as Y.Map<string> | undefined
+    const routes: (Tone.ToneAudioNode | null)[] = []
+    for (let i = 0; i < 16; i++) {
+      const to = po?.get(String(i)) || ''
+      routes.push(to === 'master' ? this.master : to === 'post' ? this.postMaster : to ? this.busInputOf(to) : null)
+    }
+    rec.inst.routePads(routes)
   }
 
   /** Mute = own mute OR (some track soloed AND this one isn't). Engine-coordinated.
@@ -1685,13 +1714,13 @@ class Engine implements EngineApi {
           else if (key === 'solo') this.applyMuteSolo()
           else if (key === 'sendA') rec.sendA.gain.rampTo(t.get('sendA') ?? 0, 0.03)
           else if (key === 'sendB') rec.sendB.gain.rampTo(t.get('sendB') ?? 0, 0.03)
-          else if (key === 'output' || key === 'sends') this.rewireBuses()
+          else if (key === 'output' || key === 'sends' || key === 'padOut') this.rewireBuses()
           else if (key === 'inst') structural.add(tid)
           else if (key === 'fx') fxDirty.add(tid)
           else if (key === 'midifx') this.refreshPart(rec)
           else if (key === 'lfos' || key === 'macros' || key === 'auto') this.scheduleWiringRefresh()
         })
-      } else if (path[1] === 'sends') {
+      } else if (path[1] === 'sends' || path[1] === 'padOut') {
         this.rewireBuses()
       } else if (path[1] === 'midifx') {
         this.refreshPart(rec)

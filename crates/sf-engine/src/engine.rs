@@ -814,6 +814,7 @@ mod tests {
                 send_b: None,
                 output: None,
                 sends: None,
+                pad_out: None,
                 locked: None,
                 send: None,
                 lfos: None,

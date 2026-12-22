@@ -20,7 +20,11 @@
 //
 // Messages: {init: params} / {k, v} params; {sample: {slot, l, r, sr}} or
 // {sample: {slot, clear: true}} (slot = pad × 4 + layer); {trig: {pad, vel,
-// t}} where t is the context time of the hit (0 = now).
+// t}} where t is the context time of the hit (0 = now); {route: mask}.
+//
+// Outputs: 0 = the track; 1 + pad = that pad on its own. A pad whose bit is
+// set in the route mask plays ONLY on its own output (the engine sends it to
+// a bus, master or past the master chain); others play on output 0.
 
 const PADS = 16
 const LAYERS = 4
@@ -69,6 +73,8 @@ class Kitbash extends AudioWorkletProcessor {
     this.tone = new Float64Array(PADS); this.tg = new Float64Array(PADS)
     this.drv = new Float64Array(PADS); this.drvN = new Float64Array(PADS)
     this.queue = []                       // pending hits: {frame, pad, vel}
+    this.route = 0                        // bit per pad: plays on its own output
+    this.padL = new Float64Array(PADS); this.padR = new Float64Array(PADS)
     this.frame = 0                        // frames rendered so far
     const init = (options && options.processorOptions && options.processorOptions.init) || null
     if (init) for (const k in init) this.setParam(k, init[k])
@@ -76,6 +82,7 @@ class Kitbash extends AudioWorkletProcessor {
       const d = e.data
       if (d.trig) this.enqueue(d.trig)
       else if (d.sample) this.setSample(d.sample)
+      else if ('route' in d) this.route = d.route | 0
       else if (d.init) for (const k in d.init) this.setParam(k, d.init[k])
       else if ('k' in d) this.setParam(d.k, d.v)
     }
@@ -184,6 +191,8 @@ class Kitbash extends AudioWorkletProcessor {
     const oL = out[0], oR = out[1] || out[0]
     const n = oL.length
     oL.fill(0); if (oR !== oL) oR.fill(0)
+    const route = this.route, padL = this.padL, padR = this.padR
+    if (route) for (let i = 0; i < PADS; i++) if (route & (1 << i) && outputs[1 + i]) for (const c of outputs[1 + i]) c.fill(0)
     const p = this.p, sr = this.sr, TWO_PI = 2 * Math.PI
     // per-pad derived values for this block (preallocated: no garbage on
     // the audio thread)
@@ -227,8 +236,8 @@ class Kitbash extends AudioWorkletProcessor {
         const age = this.vAge[v]
         let g = this.vGain[v] * this.vEnv[v] * (age < att ? (age + 1) / att : 1)
         if (this.vChoke[v] > 0) g *= this.vChoke[v] / chk
-        sumL += xl * g * gl[pad]
-        sumR += xr * g * gr[pad]
+        if (route & (1 << pad)) { padL[pad] += xl * g * gl[pad]; padR[pad] += xr * g * gr[pad] }
+        else { sumL += xl * g * gl[pad]; sumR += xr * g * gr[pad] }
         this.vAge[v] = age + 1
         this.vEnv[v] *= this.vDk[v]
         this.vPos[v] = pos + this.vStep[v]
@@ -237,6 +246,12 @@ class Kitbash extends AudioWorkletProcessor {
       }
       oL[k] = sumL
       if (oR !== oL) oR[k] = sumR
+      if (route) for (let i = 0; i < PADS; i++) {
+        if (!(route & (1 << i))) continue
+        const po = outputs[1 + i]
+        if (po) { po[0][k] = padL[i]; if (po[1]) po[1][k] = padR[i] }
+        padL[i] = 0; padR[i] = 0
+      }
     }
     this.frame += n
     return true

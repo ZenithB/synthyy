@@ -72,6 +72,9 @@ export type Inst = {
   noteOff: (p: number) => void
   trigger: (p: number, durSec: number, time: number, vel: number) => void
   dispose: () => void
+  /** Drum Kit / Kitbash: send pad i to routes[i] instead of `out` (null =
+   *  back into the track). The routed signal leaves the track entirely. */
+  routePads?: (routes: (Tone.ToneAudioNode | null)[]) => void
 }
 
 // ---- switchable Rate knobs (Sync / Low / High) ----
@@ -433,21 +436,24 @@ function samplePad(mix: Tone.Gain, buffer: AudioBuffer, level0: number, tune0: n
 
 function makeDrum(p: Record<string, number>, padBuffers?: Map<number, AudioBuffer>): Inst {
   const mix = new Tone.Gain(1)
+  // one output gain per pad (→ mix, or wherever the pad is routed)
+  const po = Array.from({ length: 8 }, () => new Tone.Gain(1).connect(mix))
+  const routed: (Tone.ToneAudioNode | null)[] = po.map(() => null)
   // Each pad is synthesized unless a sample has been dropped on it, in which
   // case that one pad plays the sample while the rest stay synths.
-  const padOr = (i: number, synth: () => Pad): Pad => {
+  const padOr = (i: number, synth: (out: Tone.Gain) => Pad): Pad => {
     const buf = padBuffers?.get(i)
-    return buf ? samplePad(mix, buf, p[`p${i}_level`] ?? 0, p[`p${i}_tune`] ?? 0) : synth()
+    return buf ? samplePad(po[i], buf, p[`p${i}_level`] ?? 0, p[`p${i}_tune`] ?? 0) : synth(po[i])
   }
   const pads: Pad[] = [
-    padOr(0, () => membranePad(mix, 36, p.p0_decay, 0.05)),  // kick
-    padOr(1, () => noisePad(mix, 'snare', p.p1_decay)),      // snare
-    padOr(2, () => noisePad(mix, 'clap', p.p2_decay)),       // clap
-    padOr(3, () => noisePad(mix, 'clhat', p.p3_decay)),      // closed hat
-    padOr(4, () => noisePad(mix, 'ophat', p.p4_decay)),      // open hat
-    padOr(5, () => membranePad(mix, 48, p.p5_decay, 0.03)),  // lo tom
-    padOr(6, () => blipPad(mix, 1100, p.p6_decay)),          // perc
-    padOr(7, () => noisePad(mix, 'crash', p.p7_decay)),      // crash
+    padOr(0, o => membranePad(o, 36, p.p0_decay, 0.05)),  // kick
+    padOr(1, o => noisePad(o, 'snare', p.p1_decay)),      // snare
+    padOr(2, o => noisePad(o, 'clap', p.p2_decay)),       // clap
+    padOr(3, o => noisePad(o, 'clhat', p.p3_decay)),      // closed hat
+    padOr(4, o => noisePad(o, 'ophat', p.p4_decay)),      // open hat
+    padOr(5, o => membranePad(o, 48, p.p5_decay, 0.03)),  // lo tom
+    padOr(6, o => blipPad(o, 1100, p.p6_decay)),          // perc
+    padOr(7, o => noisePad(o, 'crash', p.p7_decay)),      // crash
   ]
   pads.forEach((pad, i) => {
     pad.set('tune', p[`p${i}_tune`] ?? 0)
@@ -462,7 +468,14 @@ function makeDrum(p: Record<string, number>, padBuffers?: Map<number, AudioBuffe
     noteOn: (pp, vel) => pads[pp % pads.length]?.trig(liveTime(), vel),
     noteOff: () => {},
     trigger: (pp, _dur, time, vel) => pads[pp % pads.length]?.trig(time, vel),
-    dispose: () => { pads.forEach(pad => pad.dispose()); mix.dispose() },
+    dispose: () => { pads.forEach(pad => pad.dispose()); po.forEach(g => g.dispose()); mix.dispose() },
+    routePads: routes => po.forEach((g, i) => {
+      const dest = routes[i] ?? null
+      if (dest === routed[i]) return
+      try { g.disconnect() } catch { /* ok */ }
+      Tone.connect(g, dest ?? mix)
+      routed[i] = dest
+    }),
   }
 }
 
@@ -499,8 +512,9 @@ function makeKitbash(p: Record<string, number>, layerBuffers?: Map<number, Audio
   const out = new Tone.Gain(1)
   let node: AudioWorkletNode | null = null
   try {
+    // output 0 = the track; 1 + pad = a routed pad on its own
     node = Tone.getContext().createAudioWorkletNode('sf-kitbash', {
-      numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+      numberOfInputs: 0, numberOfOutputs: 1 + KB_PADS, outputChannelCount: Array(1 + KB_PADS).fill(2),
       processorOptions: { init: p },
     }) as unknown as AudioWorkletNode
     Tone.connect(node as unknown as Tone.ToneAudioNode, out)
@@ -511,6 +525,7 @@ function makeKitbash(p: Record<string, number>, layerBuffers?: Map<number, Audio
     })
   } catch { node = null }
   const hit = (pad: number, time: number, vel: number) => node?.port.postMessage({ trig: { pad, vel, t: time } })
+  const routed: (Tone.ToneAudioNode | null)[] = Array(KB_PADS).fill(null)
   return {
     out,
     set: (k, v) => node?.port.postMessage({ k, v }),
@@ -518,6 +533,19 @@ function makeKitbash(p: Record<string, number>, layerBuffers?: Map<number, Audio
     noteOff: () => {},
     trigger: (pp, _dur, time, vel) => hit(pp, time, vel),
     dispose: () => { try { node?.disconnect() } catch { /* ok */ } out.dispose() },
+    routePads: routes => {
+      if (!node) return
+      let mask = 0
+      for (let i = 0; i < KB_PADS; i++) {
+        const dest = routes[i] ?? null
+        if (dest) mask |= 1 << i
+        if (dest === routed[i]) continue
+        try { node.disconnect(1 + i) } catch { /* not connected */ }
+        if (dest) Tone.connect(node as unknown as Tone.ToneAudioNode, dest, 1 + i, 0)
+        routed[i] = dest
+      }
+      node.port.postMessage({ route: mask })
+    },
   }
 }
 

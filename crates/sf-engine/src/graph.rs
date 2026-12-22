@@ -50,6 +50,20 @@ pub(crate) struct FxSlot {
     pub gr_idx: usize,
 }
 
+/// Where a pad routed off its track (Drum Kit / Kitbash `padOut`) plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PadDest {
+    /// the master input (pre master gain + fx)
+    Master,
+    /// past the master chain, into the final limiter
+    Post,
+    /// a bus track's input (buses render after every non-bus track)
+    Bus(usize),
+}
+
+/// Most pads a routed instrument has (Kitbash: 16; Drum Kit: 8).
+pub(crate) const MAX_PADS: usize = 16;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BusOut {
     Master,
@@ -297,6 +311,13 @@ pub(crate) struct TrackNode {
     /// Grab ring for this track's post-fader output (set by the engine after
     /// the build from its registry, so it survives graph rebuilds).
     pub grab: Option<Arc<crate::grab::GrabRing>>,
+    /// Pads routed off the track: bit per pad, each one's destination, and
+    /// per-pad buffers (allocated at build, only when a pad is routed). A
+    /// routed pad skips the track's inst out, fx, pan, fader and mute.
+    pub pad_mask: u32,
+    pub pad_dest: [PadDest; MAX_PADS],
+    pad_l: Vec<Vec<f32>>,
+    pad_r: Vec<Vec<f32>>,
 }
 
 impl TrackNode {
@@ -540,6 +561,9 @@ pub struct EngineGraph {
     pub duck_map: Vec<DuckRoute>,
     mix_l: Vec<f32>,
     mix_r: Vec<f32>,
+    /// routed pads that skip the master chain (summed in before the limiter)
+    post_l: Vec<f32>,
+    post_r: Vec<f32>,
     tmp_l: Vec<f32>,
     tmp_r: Vec<f32>,
     pub meters: Arc<MeterBank>,
@@ -1008,6 +1032,29 @@ pub fn build_graph_full(
         }
 
         let muted = t.mute || (any_solo && !t.solo);
+        // per-pad outputs; a route to a missing bus leaves the pad on the track
+        let mut pad_mask = 0u32;
+        let mut pad_dest = [PadDest::Master; MAX_PADS];
+        if !bus {
+            for (k, to) in t.pad_out.iter().flatten() {
+                let Ok(p) = k.parse::<usize>() else { continue };
+                if p >= MAX_PADS {
+                    continue;
+                }
+                let d = match to.as_str() {
+                    "" => continue,
+                    "master" => PadDest::Master,
+                    "post" => PadDest::Post,
+                    id => match idx_of(id) {
+                        Some(j) if is_bus(j) => PadDest::Bus(j),
+                        _ => continue,
+                    },
+                };
+                pad_mask |= 1 << p;
+                pad_dest[p] = d;
+            }
+        }
+        let pad_bufs = || if pad_mask != 0 { vec![vec![0.0; MAX_BLOCK]; MAX_PADS] } else { Vec::new() };
         tracks.push(TrackNode {
             is_bus: bus,
             inst,
@@ -1032,6 +1079,10 @@ pub fn build_graph_full(
             buf_l: vec![0.0; MAX_BLOCK],
             buf_r: vec![0.0; MAX_BLOCK],
             grab: None,
+            pad_mask,
+            pad_dest,
+            pad_l: pad_bufs(),
+            pad_r: pad_bufs(),
         });
     }
 
@@ -1143,6 +1194,8 @@ pub fn build_graph_full(
         duck_map,
         mix_l: vec![0.0; MAX_BLOCK],
         mix_r: vec![0.0; MAX_BLOCK],
+        post_l: vec![0.0; MAX_BLOCK],
+        post_r: vec![0.0; MAX_BLOCK],
         tmp_l: vec![0.0; MAX_BLOCK],
         tmp_r: vec![0.0; MAX_BLOCK],
         meters,
@@ -1264,6 +1317,8 @@ impl EngineGraph {
         debug_assert!(n <= MAX_BLOCK && out_r.len() == n);
         self.mix_l[..n].fill(0.0);
         self.mix_r[..n].fill(0.0);
+        self.post_l[..n].fill(0.0);
+        self.post_r[..n].fill(0.0);
         for tr in &mut self.tracks {
             tr.buf_l[..n].fill(0.0);
             tr.buf_r[..n].fill(0.0);
@@ -1316,7 +1371,23 @@ impl EngineGraph {
                 } else {
                     self.tmp_l[..n].fill(0.0);
                     self.tmp_r[..n].fill(0.0);
-                    tr.inst.process(&mut self.tmp_l[..n], &mut self.tmp_r[..n]);
+                    if tr.pad_mask != 0 {
+                        for p in 0..MAX_PADS {
+                            if tr.pad_mask & (1 << p) != 0 {
+                                tr.pad_l[p][..n].fill(0.0);
+                                tr.pad_r[p][..n].fill(0.0);
+                            }
+                        }
+                        tr.inst.process_split(
+                            &mut self.tmp_l[..n],
+                            &mut self.tmp_r[..n],
+                            tr.pad_mask,
+                            &mut tr.pad_l,
+                            &mut tr.pad_r,
+                        );
+                    } else {
+                        tr.inst.process(&mut self.tmp_l[..n], &mut self.tmp_r[..n]);
+                    }
                     let tps = bpm / 60.0 * PPQ as f64 / self.sample_rate.max(1.0) as f64;
                     tr.render_audio(
                         &mut self.tmp_l[..n],
@@ -1386,6 +1457,34 @@ impl EngineGraph {
                     sends[n_sends] = (*bi, advance(sm, n));
                     n_sends += 1;
                 }
+            }
+
+            // routed pads → their own destinations (they left the track)
+            if !is_bus && self.tracks[i].pad_mask != 0 {
+                let mask = self.tracks[i].pad_mask;
+                let dest = self.tracks[i].pad_dest;
+                // moved out for the borrow (no allocation), moved back below
+                let pl = std::mem::take(&mut self.tracks[i].pad_l);
+                let pr = std::mem::take(&mut self.tracks[i].pad_r);
+                for p in 0..MAX_PADS {
+                    if mask & (1 << p) == 0 {
+                        continue;
+                    }
+                    let (dl, dr): (&mut [f32], &mut [f32]) = match dest[p] {
+                        PadDest::Master => (&mut self.mix_l[..n], &mut self.mix_r[..n]),
+                        PadDest::Post => (&mut self.post_l[..n], &mut self.post_r[..n]),
+                        PadDest::Bus(j) => {
+                            let t = &mut self.tracks[j];
+                            (&mut t.buf_l[..n], &mut t.buf_r[..n])
+                        }
+                    };
+                    for k in 0..n {
+                        dl[k] += pl[p][k];
+                        dr[k] += pr[p][k];
+                    }
+                }
+                self.tracks[i].pad_l = pl;
+                self.tracks[i].pad_r = pr;
             }
 
             // distribute tmp (post-fader) — tmp immutable, targets mutable
@@ -1502,6 +1601,11 @@ impl EngineGraph {
                 crate::meters::block_peak(&self.mix_l[..n], &self.mix_r[..n]),
                 meter_decay,
             );
+        }
+        // routed pads that skip the master chain join just before the limiter
+        for k in 0..n {
+            self.mix_l[k] += self.post_l[k];
+            self.mix_r[k] += self.post_r[k];
         }
         self.limiter.process(&mut self.mix_l[..n], &mut self.mix_r[..n]);
 

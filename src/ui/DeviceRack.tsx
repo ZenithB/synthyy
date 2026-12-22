@@ -31,6 +31,7 @@ import { loadBankOntoDrums } from './bankdrop'
 import { grabNote } from '../audio/bank'
 import { KitbashPanel } from './Kitbash'
 import { learnMenuItems, LearnBadge } from './midiLearnMenu'
+import { padRouteItems, PadRouteBadge } from './padRoute'
 import { padNamesOf } from '../audio/pads'
 import { importSampleFile, startSampleRecording, stopSampleRecording, isRecordingSample } from '../audio/samples'
 import { Icon } from './icons'
@@ -330,6 +331,7 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
                     }
                   }}
                   onContextMenu={e => openMenu(e, [
+                    ...padRouteItems(trackId, i, name),
                     ...learnMenuItems({ kind: 'pad', trackId, pad: i }, `${name} pad`),
                     { label: <><Icon name="grab" size={12} /> Grab this pad through the mix → Bank</>, fn: () => void grabNote(trackId, i, 1) },
                     { label: <><Icon name="sampler" size={12} /> {sampled ? 'Replace sample…' : 'Load audio clip…'}</>, fn: () => pickPadSample(i) },
@@ -339,6 +341,7 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
                   {name}
                   {sampled && <span className="pad-sample-dot" />}
                   <LearnBadge t={{ kind: 'pad', trackId, pad: i }} />
+                  <PadRouteBadge trackId={trackId} pad={i} />
                 </button>
               )
             })}

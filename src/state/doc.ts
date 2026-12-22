@@ -78,6 +78,11 @@ export type TrackJSON = {
   sendA?: number; sendB?: number
   output?: string                       // routing target for buses: 'master' | busTrackId
   sends?: Record<string, number>        // busTrackId → send level (sends into user buses)
+  // Drum Kit / Kitbash per-pad output (additive): pad index → 'master' |
+  // 'post' (past the master chain, into the final limiter) | busTrackId.
+  // Absent / '' = the pad plays through its track as usual. A routed pad
+  // leaves the track entirely (no track fx, volume, pan, mute or solo).
+  padOut?: Record<string, string>
   locked?: boolean                      // built-in (e.g. the A/B send buses) — cannot be deleted
   send?: 'A' | 'B' | 'F'               // marks the built-in send buses (id-independent): A, B, or Feedback
   lfos?: LfoJSON[]; macros?: MacroJSON[]; midifx?: MidiFxJSON[]
@@ -251,6 +256,11 @@ function yTrack(t: TrackJSON) {
   const sends = new Y.Map<number>()
   if (t.sends) for (const [k, v] of Object.entries(t.sends)) sends.set(k, v)
   m.set('sends', sends)
+  if (t.padOut && Object.keys(t.padOut).length) {
+    const po = new Y.Map<string>()
+    for (const [k, v] of Object.entries(t.padOut)) if (v) po.set(k, v)
+    m.set('padOut', po)
+  }
   if (t.locked) m.set('locked', true)
   if (t.send) m.set('send', t.send)
   if (t.auto && Object.keys(t.auto).length) {
@@ -748,6 +758,26 @@ export function setBusSend(trackId: string, busId: string, level: number) {
     let sm = t.get('sends') as Y.Map<number> | undefined
     if (!sm) { sm = new Y.Map<number>(); t.set('sends', sm) }
     sm.set(busId, level)
+  })
+}
+/** Where a Drum Kit / Kitbash pad plays: '' (its track), 'master', 'post' or a bus id. */
+export function padOutOf(t: Y.Map<any> | undefined, pad: number): string {
+  return ((t?.get('padOut') as Y.Map<string> | undefined)?.get(String(pad))) || ''
+}
+/** True when any pad on the track is routed off it. */
+export function hasRoutedPads(t: Y.Map<any> | undefined): boolean {
+  const po = t?.get('padOut') as Y.Map<string> | undefined
+  if (!po) return false
+  for (const v of po.values()) if (v) return true
+  return false
+}
+export function setPadOut(trackId: string, pad: number, target: string) {
+  mutate('Pad output', () => {
+    const t = trackById(trackId); if (!t) return
+    let po = t.get('padOut') as Y.Map<string> | undefined
+    if (!po) { po = new Y.Map<string>(); t.set('padOut', po) }
+    if (target) po.set(String(pad), target)
+    else po.delete(String(pad))
   })
 }
 /** Route a bus's output: 'master' or another bus's id. */
@@ -1520,6 +1550,12 @@ export function exportProject(): ProjectJSON {
         output: t.get('output') ?? 'master',
         sends: (() => { const sm = t.get('sends') as Y.Map<number> | undefined; const o: Record<string, number> = {}; sm?.forEach((v, k) => { o[k] = v }); return o })(),
         lfos, macros, midifx,
+        ...(() => {
+          const po = t.get('padOut') as Y.Map<string> | undefined
+          const o: Record<string, string> = {}
+          po?.forEach((v, k) => { if (v) o[k] = v })
+          return Object.keys(o).length ? { padOut: o } : {}
+        })(),
         ...(() => {
           const am = t.get('auto') as Y.Map<any> | undefined
           if (!am || am.size === 0) return { autoOpen: !!t.get('autoOpen'), autoParam: t.get('autoParam') ?? undefined }

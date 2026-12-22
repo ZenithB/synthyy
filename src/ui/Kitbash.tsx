@@ -20,6 +20,7 @@ import { trimSilence, normalize } from '../audio/grabdsp'
 import { sliceToPads } from './slice'
 import { setUI, toast } from '../state/store'
 import { Knob, openMenu } from './widgets'
+import { padRouteItems, PadRouteBadge } from './padRoute'
 import { learnMenuItems, LearnBadge } from './midiLearnMenu'
 import { Icon } from './icons'
 import { useY } from './hooks'
@@ -141,14 +142,16 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
               onDragOver={e => { if (e.dataTransfer.types.includes('stg/sample')) { e.preventDefault(); e.stopPropagation() } }}
               onDrop={e => { const s = dropped(e); if (s) { e.preventDefault(); e.stopPropagation(); addToPad(p, s) } }}
               onContextMenu={e => openMenu(e, [
+                ...padRouteItems(trackId, p, `Pad ${p + 1}`),
                 ...learnMenuItems({ kind: 'pad', trackId, pad: p }, `Kitbash pad ${p + 1}`),
                 { label: <><Icon name="grab" size={11} /> Flatten pad → Bank (this device + track effects)</>, fn: () => { setPad(p); void flatten() } },
                 { label: <><Icon name="grab" size={11} /> Grab pad through the mix → Bank (buses, sends, master)</>, fn: () => void grabNote(trackId, p, 1) },
                 { label: <><Icon name="dice" size={11} /> Mutate this pad</>, fn: () => mutate(p) },
                 { label: <><Icon name="close" size={11} /> Clear pad</>, danger: true, fn: () => assignKitbashLayers(trackId, Array.from({ length: KB_LAYER_COUNT }, (_, j) => ({ pad: p, layer: j, sampleId: null })), `Clear pad ${p + 1}`) },
               ])}
-              data-info={`Pad ${p + 1}${nm ? ` — ${nm}` : ' (empty)'} · click to hear · drop a sample to add a layer · right-click for Flatten / Mutate / Clear`}>
+              data-info={`Pad ${p + 1}${nm ? ` — ${nm}` : ' (empty)'} · click to hear · drop a sample to add a layer · right-click for Output / Flatten / Mutate / Clear`}>
               <span className="kb-pad-num">{p + 1}</span>
+              <PadRouteBadge trackId={trackId} pad={p} />
               <LearnBadge t={{ kind: 'pad', trackId, pad: p }} />
               <span className="kb-pad-name">{nm}</span>
               <span className="kb-dots">{filled.map((f, j) => <i key={j} className={f ? 'on' : ''} />)}</span>

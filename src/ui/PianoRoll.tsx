@@ -8,12 +8,13 @@ import * as Y from 'yjs'
 import { BAR, GRID_OPTIONS, STEP16, Note, clamp, CLIP_COLORS } from '../types'
 import { padCountOf, padNamesOf } from '../audio/pads'
 import { grabNote } from '../audio/bank'
+import { routableInst, padRouteItems, padRouteName } from './padRoute'
 import {
   getClipMap, notesOf, addNote, addNotes, updateNotes, deleteNotes, setClipField, meta, trackById,
   envPoints, setEnvPoints, followOf, setFollow, barTicks, beatTicks,
 } from '../state/doc'
 import { setUI, ui, useUI, toast } from '../state/store'
-import { useY, subscribeFrame, edgeScrollVelocity } from './hooks'
+import { useY, useYShallow, subscribeFrame, edgeScrollVelocity } from './hooks'
 import { openMenu, ColorRow, beginVDrag } from './widgets'
 import { inScale, snapToScale, midiName, getScale } from '../theory'
 import { instSchema, fxSchema, mixSpec, FOLLOW_ACTIONS } from '../audio/schema'
@@ -96,7 +97,11 @@ function StepGrid({ clipMap, trackId, selClip, step }: { clipMap: Y.Map<any>; tr
       <div className="step-playhead" ref={phRef} style={{ opacity: 0 }} />
       {padNamesOf(trackId ? trackById(trackId) : undefined).map((name, pad) => (
         <div key={pad} className="step-row">
-          <button className="step-pad" onClick={() => engine.previewOn(trackId, pad, 0.9)}>{name}</button>
+          <button className="step-pad" onClick={() => engine.previewOn(trackId, pad, 0.9)}
+            onContextMenu={trackId && routableInst(trackId) ? e => openMenu(e, padRouteItems(trackId, pad, name)) : undefined}
+            data-info={routableInst(trackId) ? `${name}: click to hear · right-click to choose where it plays (track, a bus, master or post-master)` : undefined}>
+            {name}{trackId && padRouteName(trackId, pad) ? <span className="step-pad-route"> → {padRouteName(trackId, pad, true)}</span> : null}
+          </button>
           <div className="step-cells">
             {Array.from({ length: nSteps }, (_, step) => {
               const hit = at(pad, step)
@@ -192,6 +197,11 @@ export function PianoRoll() {
   const isDrum = trackId ? trackById(trackId)?.get('kind') === 'drum' : false
   const drumNames = isDrum ? padNamesOf(trackId ? trackById(trackId) : undefined) : []
   const trackColor = trackId ? CLIP_COLORS[trackById(trackId)?.get('color') ?? 0] : '#888'
+  // pad routes are drawn on the drum row names: redraw when one changes
+  const trackMap = trackId ? trackById(trackId) : undefined
+  useYShallow(trackMap && !trackMap.get('padOut') ? trackMap : undefined)   // until the first route exists
+  useY(trackMap?.get('padOut') as Y.Map<string> | undefined)
+  const padRouteKey = isDrum && trackId ? drumNames.map((_, p) => padRouteName(trackId, p)).join('|') : ''
   const root = meta.get('root') ?? 9
   const scaleId = meta.get('scale') ?? 'minor'
   const targetsList = autoTargets(trackId)
@@ -483,7 +493,8 @@ export function PianoRoll() {
           ctx.fillRect(0, y, KEY_W - 1, rowH - 1)
           ctx.fillStyle = pal.text
           ctx.font = '9px sans-serif'
-          ctx.fillText(drumNames[p] ?? `Pad ${p + 1}`, 4, y + rowH / 2 + 3)
+          const routeTo = trackId ? padRouteName(trackId, p, true) : ''
+          ctx.fillText((drumNames[p] ?? `Pad ${p + 1}`) + (routeTo ? ` → ${routeTo}` : ''), 4, y + rowH / 2 + 3)
         } else {
           const black = [1, 3, 6, 8, 10].includes(p % 12)
           ctx.fillStyle = black ? pal.keyBlack : pal.keyWhite
@@ -507,7 +518,7 @@ export function PianoRoll() {
     const ro = new ResizeObserver(() => { needsDraw.current = true })
     if (boxRef.current) ro.observe(boxRef.current)
     return () => { unsub(); ro.disconnect() }
-  }, [clipMap, gridTicks, lane, fold, isDrum, trackColor, root, scaleId, theme, selClip, autoTarget, autoTargetLabel])
+  }, [clipMap, gridTicks, lane, fold, isDrum, trackColor, root, scaleId, theme, selClip, autoTarget, autoTargetLabel, padRouteKey])
 
   // ---------------- interactions ----------------
 
@@ -796,7 +807,14 @@ export function PianoRoll() {
     e.preventDefault()
     if (!clipMap) return
     const loc = locate(e)
-    if (loc.inKeys) return
+    if (loc.inKeys) {
+      // a drum row's name: where that sound plays
+      if (isDrum && trackId && routableInst(trackId) && loc.pitch >= 0) {
+        const items = padRouteItems(trackId, loc.pitch, drumNames[loc.pitch] ?? `Pad ${loc.pitch + 1}`)
+        if (items.length) openMenu(e, items)
+      }
+      return
+    }
     const clipLen = clipMap.get('len') ?? BAR
     const atTick = loc.tick
 
