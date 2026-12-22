@@ -139,7 +139,11 @@ export const DRUM_KITS: DrumKit[] = [
 // =====================================================================
 // MIDI LOOPS (~40)
 // =====================================================================
-export type MidiLoop = { name: string; cat: 'Drums' | 'Bass' | 'Chords' | 'Melody' | 'Arps'; forDrums?: boolean; clip: ClipJSON }
+export type MidiLoop = {
+  name: string; cat: 'Drums' | 'Bass' | 'Chords' | 'Melody' | 'Arps'; forDrums?: boolean; clip: ClipJSON
+  /** imported by the user (midilib.ts): plays at its real pitches, never transposed into the key */
+  user?: boolean
+}
 
 // pitch shorthand (A minor-friendly palette around A)
 const E1 = 28, F1 = 29, G1 = 31, A1 = 33, B1 = 35, C2 = 36, D2 = 38, E2 = 40, F2 = 41, G2 = 43, A2 = 45

@@ -28,6 +28,8 @@ import {
 } from '../audio/samples'
 import { ensureBasicSamples } from '../audio/basics'
 import { confirmDialog, promptDialog } from './dialogs'
+import { userMidiLoops, removeUserMidi, subscribeMidiLib, midiLibVersion } from '../midilib'
+import { pickMidiFiles } from './MidiImport'
 
 function Star({ id }: { id: string }) {
   useLib()
@@ -340,6 +342,8 @@ export function Browser() {
   useLib()
   const cats = [...new Set(presets.map(p => p.cat))]
   const loopCats = [...new Set(loops.map(l => l.cat))]
+  useSyncExternalStore(subscribeMidiLib, midiLibVersion)
+  const userLoops = userMidiLoops().filter(l => match(`${l.name} ${l.cat} ${l.file} midi`))
   const rootPc = meta.get('root') ?? 9
   const auditionInst = INST_PRESETS.find(p => p.name === 'Dream Keys')!
   const userPresets = listUserPresets().filter(p => match(p.name))
@@ -426,7 +430,25 @@ export function Browser() {
     },
     loops: {
       title: 'MIDI Loops',
-      body: () => loopCats.map(cat => {
+      body: () => <>
+        <div className="bmidi-actions">
+          <button className="bbtn" onClick={() => pickMidiFiles(false)} data-info="Import .mid files — pick one or many (or drop them anywhere on the app)"><Icon name="note" size={12} />Import MIDI…</button>
+          <button className="bbtn" onClick={() => pickMidiFiles(true)} data-info="Import every MIDI file in a folder (and its subfolders)"><Icon name="folder" size={12} />MIDI folder…</button>
+        </div>
+        {userLoops.length > 0 && (
+          <SubGroup id="loops:user" title={`My MIDI (${userLoops.length})`}>
+            {userLoops.map(l => (
+              <div key={l.id} className="bitem" draggable
+                onDragStart={e => e.dataTransfer.setData('stg/loop', `user:${l.id}`)}
+                onDoubleClick={() => loadLoop(l)}
+                data-info={`Imported from ${l.file} · ${l.forDrums ? 'drums (Drum Kit pads)' : 'real pitches, not transposed'} · double-click: drop into a free slot · drag onto a clip slot or the timeline`}>
+                <span className="bitem-icon"><Icon name={LOOP_ICONS[l.cat] ?? 'note'} size={12} /></span>{l.name}
+                <button className="bitem-star" title="Remove from My MIDI" onClick={e => { e.stopPropagation(); void removeUserMidi(l.id) }}><Icon name="close" size={11} /></button>
+              </div>
+            ))}
+          </SubGroup>
+        )}
+        {loopCats.map(cat => {
         const items = loops.filter(l => l.cat === cat)
         if (!items.length) return null
         return (
@@ -443,7 +465,8 @@ export function Browser() {
             ))}
           </SubGroup>
         )
-      }),
+      })}
+      </>,
     },
     drumpacks: {
       title: 'Drum Packs',

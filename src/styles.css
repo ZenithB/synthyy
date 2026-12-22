@@ -958,3 +958,14 @@ button.status-pill.midi-btn { cursor: pointer; }
 .step-pad-route { color: var(--accent); font-size: 9px; }
 .ctx-note { max-width: 260px; padding: 6px 10px; font-size: 11px; line-height: 1.4; color: var(--dim); white-space: normal; }
 .pad, .kb-pad { position: relative; }
+.bmidi-actions { display: flex; gap: 4px; padding: 2px 0 6px; }
+.bmidi-actions .bbtn { flex: 1; margin: 0; white-space: nowrap; min-width: 0; justify-content: center; }
+.midi-import { display: flex; flex-direction: column; gap: 10px; }
+.midi-import-sum { font-size: 12px; line-height: 1.5; }
+.midi-import-warn { color: var(--warn, #d9a441); font-size: 11px; margin-top: 4px; }
+.midi-import-opt { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); cursor: pointer; font-size: 12px; line-height: 1.45; }
+.midi-import-opt:hover:not(:disabled) { border-color: var(--accent); }
+.midi-import-opt:disabled { opacity: 0.45; cursor: default; }
+.midi-import-opt b { font-size: 13px; }
+.midi-import-opt svg { flex: none; margin-top: 2px; color: var(--accent); }
+.midi-import-tempo { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--dim); }

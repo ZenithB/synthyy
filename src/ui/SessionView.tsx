@@ -1,6 +1,7 @@
 // The Session View: tracks as columns, scenes as rows, launchable clips with
 // quantized triggering — Ableton's signature surface.
 
+import { userLoopByKey } from '../midilib'
 import React, { useRef, useState, useSyncExternalStore } from 'react'
 import * as Y from 'yjs'
 import { CLIP_COLORS } from '../types'
@@ -154,7 +155,7 @@ function ClipSlot({ track, sceneId }: { track: Y.Map<any>; sceneId: string }) {
       if (!e.altKey) deleteClipAt(srcT, srcS)
       selectClip({ kind: 'session', trackId, sceneId })
     } else if (loopName) {
-      const loop = MIDI_LOOPS.find(l => l.name === loopName)
+      const loop = MIDI_LOOPS.find(l => l.name === loopName) ?? userLoopByKey(loopName)
       if (loop) loadLoop(loop, trackId, sceneId)
     } else if (progName) {
       const prog = PROGRESSIONS.find(p => p.name === progName)

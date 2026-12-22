@@ -338,11 +338,11 @@ export async function importSampleFilesBulk(
  * imports its structure). `baseFolder` prefixes everything (drop onto a folder
  * row in the browser).
  */
-export async function collectDroppedAudio(dt: DataTransfer, baseFolder = ''): Promise<{ file: File; folder: string }[]> {
+export async function collectDroppedAudio(dt: DataTransfer, baseFolder = '', accept: (f: File) => boolean = looksLikeAudio): Promise<{ file: File; folder: string }[]> {
   const out: { file: File; folder: string }[] = []
   const seen = new Set<string>()   // path dedupe across items/entries
   const addFile = (file: File, folder: string) => {
-    if (!looksLikeAudio(file)) return
+    if (!accept(file)) return
     const key = `${folder}/${file.name}/${file.size}`
     if (seen.has(key)) return
     seen.add(key)

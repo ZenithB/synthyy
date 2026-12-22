@@ -21,7 +21,9 @@ import { undoMgr } from '../state/undo'
 import { chat, scenes, tracks, deleteClipAt, deleteArrClip, duplicateArrClip, getClipMap, isAudioClip } from '../state/doc'
 import { setPresence } from '../state/net'
 import { copyClipRef, pasteClipTo, duplicateClipToNextScene, importAudioToBank, copyArrSelection, hasArrClipboard, pasteArrClipboard } from './actions'
-import { collectDroppedAudio } from '../audio/samples'
+import { collectDroppedAudio, looksLikeAudio } from '../audio/samples'
+import { isMidiFile } from '../midilib'
+import { MidiImportDialog, openMidiImport } from './MidiImport'
 
 export function App() {
   const view = useUI(s => s.view)
@@ -106,8 +108,12 @@ export function App() {
       // browser sections handle their own file drops (drop into a folder)
       if ((e.target as HTMLElement)?.closest?.('.bsamples')) return
       e.preventDefault()
-      const items = await collectDroppedAudio(e.dataTransfer)
+      // one pass over files and folders; MIDI files go to the MIDI import
+      const all = await collectDroppedAudio(e.dataTransfer, '', f => looksLikeAudio(f) || isMidiFile(f))
+      const midi = all.filter(x => isMidiFile(x.file)).map(x => x.file)
+      const items = all.filter(x => !isMidiFile(x.file))
       if (items.length) importAudioToBank(items)
+      if (midi.length) void openMidiImport(midi)
     }
     window.addEventListener('dragover', over)
     window.addEventListener('dragleave', leave)
@@ -229,6 +235,7 @@ export function App() {
       <HelpModal />
       <AudioSettings />
       <MidiSettings />
+      <MidiImportDialog />
       <PerfMonitor />
       <FeedbackModal />
       <Onboard />

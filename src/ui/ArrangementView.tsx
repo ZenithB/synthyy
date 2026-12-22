@@ -2,6 +2,7 @@
 // snapping, the ruler seeks, the loop brace sets the loop region, and you can
 // see your collaborators' playheads drift by as ghosts.
 
+import { userLoopByKey } from '../midilib'
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import * as Y from 'yjs'
 import { BAR, CLIP_COLORS, clamp, ticksToBBS } from '../types'
@@ -961,9 +962,9 @@ export function ArrangementView() {
                 const [sid, nm] = sample.split('::')
                 addSampleToArr(tid, t, sid, nm || 'Sample')
               } else if (loopName) {
-                const loop = MIDI_LOOPS.find(l => l.name === loopName)
+                const loop = MIDI_LOOPS.find(l => l.name === loopName) ?? userLoopByKey(loopName)
                 if (loop && tid) {
-                  const built = loop.forDrums ? loop.clip : clipInKey(loop.clip, meta.get('root') ?? 9)
+                  const built = loop.forDrums || loop.user ? loop.clip : clipInKey(loop.clip, meta.get('root') ?? 9)
                   addArrClip(tid, t, built, `Loop: ${loop.name}`)
                   toast(`"${built.name}" → arrangement`)
                 }
