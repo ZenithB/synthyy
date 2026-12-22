@@ -13,6 +13,7 @@ pub mod crush;
 pub mod delay;
 pub mod destroyer;
 pub mod dist;
+pub mod drive;
 pub mod dropout;
 pub mod duck;
 pub mod eq;

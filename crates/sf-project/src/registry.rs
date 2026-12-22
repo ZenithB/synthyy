@@ -693,9 +693,11 @@ static FX_CHORUS: [ParamSpec; 3] = [
     ParamSpec { key: "mix", label: "Mix", min: 0.0, max: 1.0, def: 0.5, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
 ];
 
-static FX_DIST: [ParamSpec; 2] = [
+static FX_DIST: [ParamSpec; 4] = [
     ParamSpec { key: "amt", label: "Drive", min: 0.0, max: 1.0, def: 0.4, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
     ParamSpec { key: "mix", label: "Mix", min: 0.0, max: 1.0, def: 1.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "curve", label: "Curve", min: 0.0, max: 8.0, def: 0.0, curve: Curve::Linear, int: true, steps: Some(&["Classic", "Soft", "Hard", "Diode", "Tube", "Fold", "Rectify", "Tape", "Fuzz"]), rate_switch: false },
+    ParamSpec { key: "cab", label: "Cabinet", min: 0.0, max: 4.0, def: 0.0, curve: Curve::Linear, int: true, steps: Some(&["No cabinet", "Combo 1x12", "Stack 4x12", "Bass 1x15", "Radio"]), rate_switch: false },
 ];
 
 static FX_CRUSH: [ParamSpec; 2] = [

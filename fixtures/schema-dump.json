@@ -4469,6 +4469,40 @@
           "min": 0,
           "max": 1,
           "def": 1
+        },
+        {
+          "key": "curve",
+          "label": "Curve",
+          "min": 0,
+          "max": 8,
+          "def": 0,
+          "int": true,
+          "steps": [
+            "Classic",
+            "Soft",
+            "Hard",
+            "Diode",
+            "Tube",
+            "Fold",
+            "Rectify",
+            "Tape",
+            "Fuzz"
+          ]
+        },
+        {
+          "key": "cab",
+          "label": "Cabinet",
+          "min": 0,
+          "max": 4,
+          "def": 0,
+          "int": true,
+          "steps": [
+            "No cabinet",
+            "Combo 1x12",
+            "Stack 4x12",
+            "Bass 1x15",
+            "Radio"
+          ]
         }
       ]
     },

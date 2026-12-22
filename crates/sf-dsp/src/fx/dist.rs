@@ -27,6 +27,11 @@ fn shape(x: f32, k: f32) -> f32 {
 }
 
 pub struct DistFx {
+    /// Curves 1–8 and cabinets: the sf-drive engine (super::drive). Classic
+    /// with no cabinet keeps the Tone.Distortion port below, unchanged.
+    core: super::drive::DriveCore,
+    curve: f32,
+    cab: f32,
     os: Oversampler4,
     // Both smoothers are stepped in the 4× domain (prepared at 4·sr) so the
     // ~15 ms time constant holds at the rate they are consumed.
@@ -37,6 +42,9 @@ pub struct DistFx {
 impl DistFx {
     pub fn new() -> Self {
         Self {
+            core: super::drive::DriveCore::new(44_100.0),
+            curve: 0.0,
+            cab: 0.0,
             os: Oversampler4::new(),
             drive_sm: Smoother::new(0.4),
             mix_sm: Smoother::new(1.0),
@@ -55,9 +63,20 @@ impl EffectDsp for DistFx {
         self.drive_sm.prepare(sample_rate * OS_FACTOR);
         self.mix_sm.prepare(sample_rate * OS_FACTOR);
         self.os.reset();
+        let mut core = super::drive::DriveCore::new(sample_rate);
+        for (k, v) in [("curve", self.curve), ("cab", self.cab)] {
+            core.set_param(k, v as f64);
+        }
+        self.core = core;
     }
 
     fn set_param(&mut self, key: &str, value: f32) {
+        self.core.set_param(key, value as f64);
+        match key {
+            "curve" => self.curve = value,
+            "cab" => self.cab = value,
+            _ => {}
+        }
         match key {
             "amt" => self.drive_sm.set_target(value.clamp(0.0, 1.0)),
             "mix" => self.mix_sm.set_target(value.clamp(0.0, 1.0)),
@@ -66,10 +85,15 @@ impl EffectDsp for DistFx {
     }
 
     fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        if self.curve as i32 != 0 || self.cab as i32 != 0 {
+            self.core.process(l, r);
+            return;
+        }
         let Self {
             os,
             drive_sm,
             mix_sm,
+            ..
         } = self;
         let n = l.len().min(r.len());
         for (cl, cr) in l[..n].chunks_mut(MAX_BLOCK).zip(r[..n].chunks_mut(MAX_BLOCK)) {
@@ -88,6 +112,7 @@ impl EffectDsp for DistFx {
     }
 
     fn reset(&mut self) {
+        self.core.reset();
         self.os.reset();
         let d = self.drive_sm.target();
         self.drive_sm.snap(d);

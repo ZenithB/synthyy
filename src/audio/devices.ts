@@ -859,6 +859,68 @@ class PlateVerb extends Tone.ToneAudioNode {
 
 // 7-band parametric EQ: low shelf → 5 peaking → high shelf, as a series of raw
 // biquads inside one in=out node. Params are flat b{i}_(freq|gain|q) keys.
+// Drive (`dist`): Classic with no cabinet is the original Tone.Distortion,
+// untouched, so saved projects sound identical. Any other Curve or a Cabinet
+// switches (live, without a rebuild) to the sf-drive worklet — the canonical
+// DSP for the native port (crates/sf-dsp/src/fx/drive.rs). The worklet is
+// created on first use; without the module the device stays on Classic.
+class DriveDevice extends Tone.ToneAudioNode {
+  readonly name = 'DriveDevice'
+  readonly input = new Tone.Gain(1)
+  readonly output = new Tone.Gain(1)
+  private classic: Tone.Distortion
+  private worklet: AudioWorkletNode | null = null
+  private p: Record<string, number>
+  private onWorklet = false
+  private routed = false
+  constructor(p: Record<string, number>) {
+    super()
+    this.p = { amt: 0.4, mix: 1, curve: 0, cab: 0, ...p }
+    this.classic = new Tone.Distortion({ distortion: this.p.amt, oversample: '4x', wet: this.p.mix })
+    this.route()
+  }
+  private wantWorklet() { return (this.p.curve | 0) !== 0 || (this.p.cab | 0) !== 0 }
+  private route() {
+    const want = this.wantWorklet()
+    if (want && !this.worklet) {
+      try {
+        this.worklet = this.context.createAudioWorkletNode('sf-drive', {
+          numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+          channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers',
+          processorOptions: { init: this.p },
+        }) as unknown as AudioWorkletNode
+      } catch { this.worklet = null }
+    }
+    const useWorklet = want && !!this.worklet
+    if (useWorklet === this.onWorklet && this.routed) return
+    try { this.input.disconnect() } catch { /* ok */ }
+    try { this.classic.disconnect() } catch { /* ok */ }
+    try { this.worklet?.disconnect() } catch { /* ok */ }
+    if (useWorklet) {
+      Tone.connect(this.input, this.worklet as unknown as Tone.ToneAudioNode)
+      Tone.connect(this.worklet as unknown as Tone.ToneAudioNode, this.output)
+    } else {
+      Tone.connect(this.input, this.classic)
+      Tone.connect(this.classic, this.output)
+    }
+    this.onWorklet = useWorklet
+    this.routed = true
+  }
+  setParam(k: string, v: number) {
+    this.p[k] = v
+    if (k === 'amt') this.classic.distortion = v
+    else if (k === 'mix') this.classic.wet.value = v
+    this.worklet?.port.postMessage({ k, v })
+    if (k === 'curve' || k === 'cab') this.route()
+  }
+  dispose() {
+    super.dispose()
+    try { this.worklet?.disconnect() } catch { /* ok */ }
+    this.classic.dispose(); this.input.dispose(); this.output.dispose()
+    return this
+  }
+}
+
 class Eq7 extends Tone.ToneAudioNode {
   readonly name = 'Eq7'
   readonly input: Tone.Gain
@@ -1022,15 +1084,8 @@ export function makeEffect(type: string, p: Record<string, number>): Fx {
       }
     }
     case 'dist': {
-      const node = new Tone.Distortion({ distortion: p.amt, oversample: '4x', wet: p.mix })
-      return {
-        node,
-        set: (k, v) => {
-          if (k === 'amt') node.distortion = v
-          else node.wet.value = v
-        },
-        dispose: () => node.dispose(),
-      }
+      const node = new DriveDevice(p)
+      return { node, set: (k, v) => node.setParam(k, v), dispose: () => node.dispose() }
     }
     case 'crush': {
       const node = new Tone.BitCrusher(p.bits | 0)

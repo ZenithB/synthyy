@@ -151,11 +151,13 @@ async function registerOfflineWorklets(project: ProjectJSON, onlyTrack?: TrackJS
   const needGate = all.some(f => f.type === 'gate')
   const needDestroyer = all.some(f => f.type === 'destroyer')
   const need4 = FX4_TYPES.filter(t => all.some(f => f.type === t))
+  // Drive with a non-Classic curve or a cabinet runs on sf-drive
+  const needDrive = all.some(f => f.type === 'dist' && (((f.params.curve ?? 0) | 0) !== 0 || ((f.params.cab ?? 0) | 0) !== 0))
   const needKitbash = onlyTrack
     ? onlyTrack.inst?.type === 'kitbash'
     : project.tracks.some(t => t.inst?.type === 'kitbash')
   const needFx = all.some(f => SF_FX_TYPES.includes(f.type))
-  if (!needMb && !needGate && !needDestroyer && !needFx && need4.length === 0 && !needKitbash) return
+  if (!needMb && !needGate && !needDestroyer && !needFx && need4.length === 0 && !needKitbash && !needDrive) return
   const ctx = Tone.getContext()
   if (!(ctx.rawContext as any)?.audioWorklet) return
   const load = async (url: string) => {
@@ -174,6 +176,7 @@ async function registerOfflineWorklets(project: ProjectJSON, onlyTrack?: TrackJS
   if (needDestroyer) await load('/sf-destroyer.js')
   for (const t of need4) await load(`/sf-${t}.js`)
   if (needKitbash) await load('/sf-kitbash.js')
+  if (needDrive) await load('/sf-drive.js')
   if (needFx) await load('/sf-fx.js')
 }
 

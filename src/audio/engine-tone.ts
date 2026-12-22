@@ -403,6 +403,7 @@ class Engine implements EngineApi {
   private fx4WorkletReady: Promise<void> | null = null
   private grabWorkletReady: Promise<void> | null = null
   private kitbashWorkletReady: Promise<void> | null = null
+  private driveWorkletReady: Promise<void> | null = null
   private async ensureMbWorklet() {
     try {
       const ctx = Tone.getContext().rawContext as AudioContext
@@ -416,6 +417,7 @@ class Engine implements EngineApi {
       }
       if (!this.grabWorkletReady) this.grabWorkletReady = ctx.audioWorklet.addModule('/sf-grab.js')
       if (!this.kitbashWorkletReady) this.kitbashWorkletReady = ctx.audioWorklet.addModule('/sf-kitbash.js')
+      if (!this.driveWorkletReady) this.driveWorkletReady = ctx.audioWorklet.addModule('/sf-drive.js')
       await this.mbWorkletReady
       await this.fxWorkletReady
       await this.gateWorkletReady
@@ -423,6 +425,7 @@ class Engine implements EngineApi {
       await this.fx4WorkletReady
       await this.grabWorkletReady
       await this.kitbashWorkletReady
+      await this.driveWorkletReady
     } catch { /* best-effort; devices degrade to passthrough/Tone if unavailable */ }
   }
 

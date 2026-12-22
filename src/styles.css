@@ -947,3 +947,6 @@ body.drag-audio::after {
 .midi-map-arrow { color: var(--dim); }
 .midi-map-dst { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 button.status-pill.midi-btn { cursor: pointer; }
+.fx-menu { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; color: var(--dim); }
+.fx-menu .device-select { max-width: 104px; }
+.fx-menu-label { text-transform: none; }

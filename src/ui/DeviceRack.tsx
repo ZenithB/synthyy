@@ -726,7 +726,17 @@ function FxCard({ trackId, fx }: { trackId: string; fx: Y.Map<any> }) {
           <div className="knob-row">
             {schema.params.map(spec => spec.rateSwitch
               ? <RateControl key={spec.key} trackId={trackId} fxId={fxId} params={params} spec={spec} />
-              : <Knob key={spec.key} spec={spec} value={params.get(spec.key) ?? spec.def} onChange={v => setFxParam(trackId, fxId, spec.key, v)} size={38} />)}
+              : spec.menu && spec.steps
+                ? (
+                  <label key={spec.key} className="fx-menu" data-info={`${schema.label} ${spec.label}`}>
+                    <span className="fx-menu-label">{spec.label}</span>
+                    <select className="device-select" value={Math.round(params.get(spec.key) ?? spec.def)}
+                      onChange={e => setFxParam(trackId, fxId, spec.key, +e.target.value)}>
+                      {spec.steps.map((st, i) => <option key={st} value={i}>{st}</option>)}
+                    </select>
+                  </label>
+                )
+                : <Knob key={spec.key} spec={spec} value={params.get(spec.key) ?? spec.def} onChange={v => setFxParam(trackId, fxId, spec.key, v)} size={38} />)}
           </div>
           {type === 'duck' && <DuckSource trackId={trackId} fxId={fxId} fx={fx} />}
           {hasGr && <GrMeter trackId={trackId} fxId={fxId} max={grMax} />}

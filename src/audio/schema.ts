@@ -11,6 +11,7 @@ export type ParamSpec = {
   exp?: boolean            // exponential knob response
   int?: boolean            // integer steps
   steps?: string[]         // enum knob: value is an index into steps
+  menu?: boolean           // with steps: shown as a dropdown instead of a knob
   rateSwitch?: boolean     // Rate knob with Sync / Low / High modes (see RATE_* specs)
   fmt?: (v: number) => string
 }
@@ -97,6 +98,10 @@ function drumParams(): ParamSpec[] {
 // Kitbash: 16 pads × 4 layers (public/sf-kitbash.js). Pad params p{i}_*,
 // layer params p{i}l{j}_*. Labels carry the pad number so automation and LFO
 // target menus read "Pad 3 Tune", "Pad 3 L2 Decay".
+// Drive (`dist`) curves and speaker cabinets — public/sf-drive.js
+export const DRIVE_CURVES = ['Classic', 'Soft', 'Hard', 'Diode', 'Tube', 'Fold', 'Rectify', 'Tape', 'Fuzz']
+export const DRIVE_CABS = ['No cabinet', 'Combo 1x12', 'Stack 4x12', 'Bass 1x15', 'Radio']
+
 export const KB_PAD_COUNT = 16
 export const KB_LAYER_COUNT = 4
 /** Kitbash notes 16 + pad × 4 + layer audition one layer through its pad. */
@@ -335,6 +340,9 @@ export const EFFECTS: EffectSchema[] = [
     params: [
       { key: 'amt', label: 'Drive', min: 0, max: 1, def: 0.4, fmt: fmtPct },
       { key: 'mix', label: 'Mix', min: 0, max: 1, def: 1, fmt: fmtPct },
+      // additive (older projects have neither key → Classic, no cabinet)
+      { key: 'curve', label: 'Curve', min: 0, max: 8, def: 0, int: true, steps: DRIVE_CURVES, menu: true },
+      { key: 'cab', label: 'Cabinet', min: 0, max: 4, def: 0, int: true, steps: DRIVE_CABS, menu: true },
     ],
   },
   {
