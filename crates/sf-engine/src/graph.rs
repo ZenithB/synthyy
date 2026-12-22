@@ -1175,7 +1175,8 @@ impl EngineGraph {
 
     /// A note fired on `src` — kick every duck listening to that track/pad.
     pub fn fire_ducks(&mut self, src: usize, pitch: u8) {
-        let pad = (pitch % 16) as i32;
+        // Kitbash layer auditions (16 + pad × 4 + layer) count as their pad
+        let pad = if (16..80).contains(&pitch) { ((pitch - 16) / 4) as i32 } else { (pitch % 16) as i32 };
         for di in 0..self.duck_map.len() {
             let r = self.duck_map[di];
             if r.src != src || (r.pitch >= 0 && r.pitch != pad) {

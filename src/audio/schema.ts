@@ -99,6 +99,8 @@ function drumParams(): ParamSpec[] {
 // target menus read "Pad 3 Tune", "Pad 3 L2 Decay".
 export const KB_PAD_COUNT = 16
 export const KB_LAYER_COUNT = 4
+/** Kitbash notes 16 + pad × 4 + layer audition one layer through its pad. */
+export const KB_AUDITION_BASE = 16
 export const KB_MODES = ['Stack', 'Velocity', 'Cycle', 'Random']
 export const KB_CHOKES = ['Off', '1', '2', '3', '4']
 const fmtSt = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}st`

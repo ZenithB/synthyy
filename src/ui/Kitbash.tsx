@@ -10,7 +10,7 @@
 import React, { useState } from 'react'
 import * as Y from 'yjs'
 import { engine } from '../audio/engine'
-import { instSchema, KB_PAD_COUNT, KB_LAYER_COUNT } from '../audio/schema'
+import { instSchema, KB_PAD_COUNT, KB_LAYER_COUNT, KB_AUDITION_BASE } from '../audio/schema'
 import {
   assignKitbashLayers, setInstParam, setInstParams, saveKitbashSnap, recallKitbashSnap, trackById,
 } from '../state/doc'
@@ -20,6 +20,7 @@ import { trimSilence, normalize } from '../audio/grabdsp'
 import { sliceToPads } from './slice'
 import { setUI, toast } from '../state/store'
 import { Knob, openMenu } from './widgets'
+import { learnMenuItems, LearnBadge } from './midiLearnMenu'
 import { Icon } from './icons'
 import { useY } from './hooks'
 
@@ -139,6 +140,7 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
               onDragOver={e => { if (e.dataTransfer.types.includes('stg/sample')) { e.preventDefault(); e.stopPropagation() } }}
               onDrop={e => { const s = dropped(e); if (s) { e.preventDefault(); e.stopPropagation(); addToPad(p, s) } }}
               onContextMenu={e => openMenu(e, [
+                ...learnMenuItems({ kind: 'pad', trackId, pad: p }, `Kitbash pad ${p + 1}`),
                 { label: <><Icon name="grab" size={11} /> Flatten pad → Bank (this device + track effects)</>, fn: () => { setPad(p); void flatten() } },
                 { label: <><Icon name="grab" size={11} /> Grab pad through the mix → Bank (buses, sends, master)</>, fn: () => void grabNote(trackId, p, 1) },
                 { label: <><Icon name="dice" size={11} /> Mutate this pad</>, fn: () => mutate(p) },
@@ -146,6 +148,7 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
               ])}
               data-info={`Pad ${p + 1}${nm ? ` — ${nm}` : ' (empty)'} · click to hear · drop a sample to add a layer · right-click for Flatten / Mutate / Clear`}>
               <span className="kb-pad-num">{p + 1}</span>
+              <LearnBadge t={{ kind: 'pad', trackId, pad: p }} />
               <span className="kb-pad-name">{nm}</span>
               <span className="kb-dots">{filled.map((f, j) => <i key={j} className={f ? 'on' : ''} />)}</span>
             </button>
@@ -168,8 +171,8 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
               onDragOver={e => { if (e.dataTransfer.types.includes('stg/sample')) { e.preventDefault(); e.stopPropagation() } }}
               onDrop={e => { const s = dropped(e); if (s) { e.preventDefault(); e.stopPropagation(); addToPad(pad, s, j) } }}>
               <div className="kb-layer-name"
-                onClick={() => l && engine.auditionSample(l.id)}
-                data-info={l ? `Layer ${j + 1}: “${l.name}” · click to hear the raw sample · drop another sample to replace it` : `Layer ${j + 1} (empty) · drop a sample from the Bank or browser here`}>
+                onClick={() => l && engine.previewOn(trackId, KB_AUDITION_BASE + pad * KB_LAYER_COUNT + j, 0.9)}
+                data-info={l ? `Layer ${j + 1}: “${l.name}” · click to hear this layer on its own, through the pad (pan, tune, tone, drive) and the track's effects · drop another sample to replace it` : `Layer ${j + 1} (empty) · drop a sample from the Bank or browser here`}>
                 <span className="kb-layer-num">L{j + 1}</span>
                 <span className="kb-layer-label">{l ? l.name : 'drop a sample'}</span>
                 {l && <button className="icon-btn" onClick={e => { e.stopPropagation(); assignKitbashLayers(trackId, [{ pad, layer: j, sampleId: null }], `Clear pad ${pad + 1} layer ${j + 1}`) }} data-info="Remove this layer"><Icon name="close" size={10} /></button>}

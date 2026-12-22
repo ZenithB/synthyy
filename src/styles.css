@@ -930,3 +930,6 @@ body.drag-audio::after {
 .bank-similar-row { display: flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 4px; cursor: pointer; font-size: 11px; }
 .bank-similar-row:hover { background: var(--bg2); }
 .bank-similar-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.midi-badge { position: absolute; top: 2px; right: 3px; font-size: 8px; line-height: 1; padding: 2px 3px; border-radius: 3px; background: color-mix(in srgb, var(--accent2) 30%, var(--bg1)); color: var(--text); pointer-events: none; z-index: 2; }
+.midi-badge.learning { background: var(--accent); color: var(--on-accent); animation: midi-learn-pulse 0.8s ease-in-out infinite alternate; }
+@keyframes midi-learn-pulse { from { opacity: 0.45 } to { opacity: 1 } }

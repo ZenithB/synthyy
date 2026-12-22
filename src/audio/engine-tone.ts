@@ -33,6 +33,9 @@ const STOP = '__stop__'
 const FX4_WORKLETS = ['/sf-orbit.js', '/sf-stutter.js', '/sf-dropout.js', '/sf-cloud.js']
 /** Seconds each Grab tap remembers (stereo f32: ~3 MB per tap at 48 kHz). */
 const GRAB_SECONDS = 8
+/** Auditions/previews play 6 dB down (samples and grabs are normalised hot). */
+const PREVIEW_DB = -6
+const PREVIEW_GAIN = Math.pow(10, PREVIEW_DB / 20)
 
 // `bypassed`: the device's params make it audibly transparent (fxNeutral) and
 // nothing (LFO/macro/automation) targets it, so the chain is wired AROUND it.
@@ -2617,7 +2620,7 @@ class Engine implements EngineApi {
   private fireDucks(tid: string, pitch: number, when: number) {
     const list = this.duckTriggers.get(tid)
     if (!list) return
-    const pad = ((pitch % 16) + 16) % 16   // Drum Kit pads 0–7, Kitbash 0–15
+    const pad = pitch >= 16 && pitch < 80 ? (pitch - 16) >> 2 : ((pitch % 16) + 16) % 16   // Drum Kit 0–7, Kitbash 0–15 (+ layer auditions)
     for (const d of list) if (d.pitch < 0 || d.pitch === pad) d.fx.trigger?.(when)
   }
 
@@ -2889,9 +2892,14 @@ class Engine implements EngineApi {
       channels.forEach((c, i) => buf.copyToChannel(c as Float32Array<ArrayBuffer>, i))
       const src = ctx.createBufferSource()
       src.buffer = buf
-      // straight to the output: a preview must not run through (or be grabbed
-      // by) the master chain
-      src.connect(ctx.destination)
+      // −6 dB into the final limiter: previews skip the master fx and gain,
+      // but share the limiter so a preview over a loud song can't clip
+      // (normalised grabs sit at −1 dBFS)
+      const g = ctx.createGain()
+      g.gain.value = PREVIEW_GAIN
+      src.connect(g)
+      Tone.connect(g as unknown as Tone.ToneAudioNode, this.limiter)
+      src.addEventListener('ended', () => { try { g.disconnect() } catch { /* ok */ } })
       src.onended = () => { if (this.previewSrc === src) this.previewSrc = null }
       this.previewSrc = src
       src.start()
@@ -2911,7 +2919,7 @@ class Engine implements EngineApi {
     if (!buf) return
     this.stopAudition()   // one audition at a time
     const dur = Math.min(buf.duration, 10)
-    const p = new Tone.Player(buf).connect(this.master)
+    const p = new Tone.Player({ url: buf, volume: PREVIEW_DB }).connect(this.master)
     this.auditionPlayer = p
     this.auditionId = sampleId
     p.start(undefined, 0, dur)

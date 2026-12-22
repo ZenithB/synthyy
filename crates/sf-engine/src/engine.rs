@@ -78,8 +78,8 @@ impl PreviewClip {
                 return false;
             }
             let f = (self.pos - i as f64) as f32;
-            out_l[k] += self.l[i] + (self.l[i + 1] - self.l[i]) * f;
-            out_r[k] += self.r[i] + (self.r[i + 1] - self.r[i]) * f;
+            out_l[k] += (self.l[i] + (self.l[i + 1] - self.l[i]) * f) * PREVIEW_GAIN;
+            out_r[k] += (self.r[i] + (self.r[i + 1] - self.r[i]) * f) * PREVIEW_GAIN;
             self.pos += self.step;
         }
         true
@@ -87,6 +87,25 @@ impl PreviewClip {
 }
 
 const PREVIEW_CAPACITY: usize = 4;
+/// Previews play 6 dB down: library samples and grabs are normalised to
+/// −1 dBFS, and they land on top of whatever the song is playing.
+pub const PREVIEW_GAIN: f32 = 0.5;
+/// Safety limiter knee for the output while a preview plays.
+const SAFETY_KNEE: f32 = 0.85;
+
+/// Soft limiter for the preview sum: transparent up to the knee, then a tanh
+/// shoulder that never reaches 0 dBFS (max ≈ 0.99). The preview is mixed
+/// AFTER the master limiter, so without this a preview over a loud song
+/// clipped at the converter.
+#[inline]
+pub fn safety_limit(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= SAFETY_KNEE {
+        return x;
+    }
+    let room = 0.99 - SAFETY_KNEE;
+    x.signum() * (SAFETY_KNEE + room * ((a - SAFETY_KNEE) / room).tanh())
+}
 
 /// Hand every track of a fresh graph its (persistent) Grab ring.
 fn attach_grabs(graph: &mut EngineGraph, resolver: &CommandResolver, reg: &GrabRegistry, project: &ProjectJSON) {
@@ -183,6 +202,9 @@ impl Engine {
         if let Some(p) = self.preview.as_mut() {
             if !p.mix(out_l, out_r) {
                 self.preview = None;
+            }
+            for x in out_l.iter_mut().chain(out_r.iter_mut()) {
+                *x = safety_limit(*x);
             }
         }
     }

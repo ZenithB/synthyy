@@ -6,6 +6,7 @@
 import { BAR, STEP16, clamp } from '../types'
 import { engine } from './engine'
 import { padCountOf } from './pads'
+import { handleMidi } from './midilearn'
 import { ui, setUI, toast } from '../state/store'
 import { clips, clipKey, createClip, getClipMap, addNotes, scenes, addScene, trackById, meta } from '../state/doc'
 
@@ -102,6 +103,8 @@ function wireMidiAccess(access: any) {
   const hook = (input: any) => {
     input.onmidimessage = (msg: any) => {
       const [status, d1, d2] = msg.data
+      // MIDI learn first: a learned note/CC plays its pad or Bank slot
+      if (handleMidi(status, d1, d2)) return
       const cmd = status & 0xf0
       const tid = targetTrackId()
       const pitch = tid && isDrumTrack(tid) ? clamp(d1 - 36, 0, padCountOf(trackById(tid)) - 1) : d1

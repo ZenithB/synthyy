@@ -81,11 +81,34 @@ fn preview_plays_after_the_master_chain_and_is_not_grabbed() {
     engine.play_preview(PreviewClip::new(clip.clone(), clip, 24_000.0, sr));
     let (mut l, mut r) = (vec![0.0f32; 512], vec![0.0f32; 512]);
     engine.process(&mut l, &mut r);
-    assert!((l[10] - 0.5).abs() < 1e-6 && (r[10] - 0.5).abs() < 1e-6, "preview audible: {}", l[10]);
+    // previews play at PREVIEW_GAIN (−6 dB)
+    let want = 0.5 * sf_engine::PREVIEW_GAIN;
+    assert!((l[10] - want).abs() < 1e-6 && (r[10] - want).abs() < 1e-6, "preview audible: {}", l[10]);
     assert!(peak(&engine.grab(GRAB_MASTER).unwrap().l) < 1e-9, "preview must not be grabbed");
     // 2400 frames @24k = 4800 output frames: finished after ~10 blocks
     for _ in 0..12 {
         engine.process(&mut l, &mut r);
     }
     assert!(peak(&l) < 1e-9, "preview ended");
+}
+
+#[test]
+fn a_loud_preview_over_a_loud_song_never_clips() {
+    // the preview sums AFTER the master limiter: the safety limiter must
+    // keep the output under 0 dBFS, and stay out of the way when quiet
+    let fx = fixture();
+    let sr = 48_000.0f32;
+    let bank = sf_engine::SampleBank::new();
+    let (mut engine, _) = prepare_engine(&fx.project, &fx.scope, sr, &bank).unwrap();
+    let full: Vec<f32> = (0..(sr as usize)).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).collect();
+    engine.play_preview(PreviewClip::new(full.clone(), full, sr, sr));
+    let (mut l, mut r) = (vec![0.0f32; 512], vec![0.0f32; 512]);
+    let mut pk = 0.0f32;
+    for _ in 0..60 {
+        engine.process(&mut l, &mut r);
+        pk = pk.max(peak(&l)).max(peak(&r));
+    }
+    assert!(pk < 1.0, "output must stay under 0 dBFS: {pk}");
+    assert_eq!(sf_engine::safety_limit(0.5), 0.5, "transparent below the knee");
+    assert!(sf_engine::safety_limit(10.0) < 0.99 + 1e-6);
 }

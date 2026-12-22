@@ -27,6 +27,7 @@ import { setUI, toast, ui, useUI } from '../state/store'
 import { listenSources, startListening, stopListening, listeningTo, subscribeListen, listenVersion, ListenSource } from '../audio/outside'
 import { Icon } from './icons'
 import { Knob, openMenu } from './widgets'
+import { learnMenuItems, LearnBadge } from './midiLearnMenu'
 import { confirmDialog, promptDialog } from './dialogs'
 import type { ParamSpec } from '../audio/schema'
 
@@ -102,8 +103,10 @@ function Slot({ bank, i, sel }: { bank: Bank; i: number; sel: boolean }) {
     const p = pcmCache.get(s.id) ?? await samplePcm(s.id)
     if (p) { pcmCache.set(s.id, p); engine.previewPcm(p.channels, p.sampleRate) }
   }
+  const learnT = { kind: 'bank' as const, bankId: bank.id, slot: i }
   const menu = s ? [
     { label: <><Icon name="play" size={11} /> Play</>, fn: play },
+    ...learnMenuItems(learnT, `Bank slot ${i + 1}`),
     { label: <><Icon name="pencil" size={11} /> Rename…</>, fn: async () => { const n = await promptDialog('Rename sample', s.name); if (n) await renameSample(s.id, n) } },
     { label: <><Icon name="download" size={11} /> Download WAV</>, fn: async () => {
       const p = await samplePcm(s.id); if (!p) return
@@ -114,6 +117,7 @@ function Slot({ bank, i, sel }: { bank: Bank; i: number; sel: boolean }) {
     { label: <><Icon name="close" size={11} /> Clear slot (keep in library)</>, fn: () => setSlot(bank.id, i, null) },
   ] : [
     { label: <><Icon name="sampler" size={11} /> Load audio file…</>, fn: () => pickInto(bank, i) },
+    ...learnMenuItems(learnT, `Bank slot ${i + 1}`),
   ]
   return (
     <div
@@ -144,6 +148,7 @@ function Slot({ bank, i, sel }: { bank: Bank; i: number; sel: boolean }) {
       data-info={s ? `Slot ${i + 1}: “${s.name}” · click to hear · drag onto a pad, sampler or the timeline · right-click for more` : `Slot ${i + 1} (empty) · Grab fills the next empty slot · drop a sample or audio file here`}
     >
       <span className="bank-num">{i + 1}</span>
+      <LearnBadge t={learnT} />
       {s && <SlotThumb id={s.id} />}
       <span className="bank-name">{s ? s.name : ''}</span>
     </div>

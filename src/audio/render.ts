@@ -525,7 +525,7 @@ async function renderBuffer(
     const fireDucks = (tid: string, pitch: number, when: number) => {
       const list = duckTriggers.get(tid)
       if (!list) return
-      const pad = ((pitch % 16) + 16) % 16   // Drum Kit pads 0–7, Kitbash 0–15
+      const pad = pitch >= 16 && pitch < 80 ? (pitch - 16) >> 2 : ((pitch % 16) + 16) % 16   // Drum Kit 0–7, Kitbash 0–15 (+ layer auditions)
       for (const d of list) if (d.pitch < 0 || d.pitch === pad) d.dev.trigger?.(when)
     }
 

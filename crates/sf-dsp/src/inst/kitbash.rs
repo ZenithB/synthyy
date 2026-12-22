@@ -24,6 +24,8 @@ const MAX_VOICES: usize = 32;
 const SEED: u32 = 0x1f2e_3d4c;
 const MUTE_DB: f64 = -60.0;
 const FULL_DECAY: f64 = 3.99;
+/// Notes 16 + pad × 4 + layer audition one layer (see `hit`).
+pub const AUDITION_BASE: usize = 16;
 
 #[derive(Clone, Copy)]
 struct PadP {
@@ -121,16 +123,8 @@ impl KitbashInst {
         x as f64 / 4_294_967_296.0
     }
 
-    fn layer_on(&self, pad: usize, j: usize) -> bool {
-        let slot = pad * LAYERS + j;
-        self.samples[slot].as_ref().is_some_and(|b| !b.l.is_empty()) && self.layers[slot].level > MUTE_DB
-    }
-
-    fn hit(&mut self, pad: usize, vel: f64) {
-        if pad >= PADS {
-            return;
-        }
-        let vel = vel.clamp(0.0, 1.0);
+    /// A hit on `pad` cuts the other pads of its choke group (5 ms fade).
+    fn choke(&mut self, pad: usize) {
         let g = self.pads[pad].choke.round() as i64;
         if g > 0 {
             for v in 0..MAX_VOICES {
@@ -140,6 +134,31 @@ impl KitbashInst {
                 }
             }
         }
+    }
+
+    fn layer_on(&self, pad: usize, j: usize) -> bool {
+        let slot = pad * LAYERS + j;
+        self.samples[slot].as_ref().is_some_and(|b| !b.l.is_empty()) && self.layers[slot].level > MUTE_DB
+    }
+
+    /// Notes 0–15 are the pads; notes 16–79 audition ONE layer
+    /// (16 + pad × 4 + layer) through its pad's pan, tune, tone, drive and
+    /// choke — the worklet's `hit` (see its doc).
+    fn hit(&mut self, pad: usize, vel: f64) {
+        if (AUDITION_BASE..AUDITION_BASE + SLOTS).contains(&pad) {
+            let slot = pad - AUDITION_BASE;
+            let pad = slot / LAYERS;
+            self.choke(pad);
+            if self.samples[slot].is_some() {
+                self.start_voice(pad, slot % LAYERS, vel.clamp(0.0, 1.0));
+            }
+            return;
+        }
+        if pad >= PADS {
+            return;
+        }
+        let vel = vel.clamp(0.0, 1.0);
+        self.choke(pad);
         let mut on = [0usize; LAYERS];
         let mut n = 0;
         for j in 0..LAYERS {
@@ -479,6 +498,21 @@ mod tests {
         let (l, _) = render(&mut k, 1000);
         assert!(l[999].abs() < 1e-9, "choked: {}", l[999]);
         assert!(l[10] > 0.4, "fading, not cut: {}", l[10]);
+    }
+
+    #[test]
+    fn audition_note_plays_one_layer_through_the_pad() {
+        let mut k = KitbashInst::new();
+        k.prepare(SR);
+        k.set_sample(4 * LAYERS as u32, Some(buf(4800, 0.25))); // pad 4, layer 0
+        k.set_sample(4 * LAYERS as u32 + 2, Some(buf(4800, 0.5))); // pad 4, layer 2
+        k.set_param("p4_pan", -1.0);
+        k.trigger((AUDITION_BASE + 4 * LAYERS + 2) as u8, 0.1, 1.0);
+        let (l, r) = render(&mut k, 200);
+        assert!((l[150] - 0.5).abs() < 1e-6, "only layer 2 sounds: {}", l[150]);
+        assert!(r[150].abs() < 1e-9, "through the pad's pan: {}", r[150]);
+        // out of range notes are ignored
+        k.trigger(200, 0.1, 1.0);
     }
 
     #[test]

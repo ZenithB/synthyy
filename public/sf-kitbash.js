@@ -29,6 +29,7 @@ const MAX_VOICES = 32
 const SEED = 0x1f2e3d4c
 const MUTE_DB = -60
 const FULL_DECAY = 3.99      // decay knob at (or near) its max: no decay
+const AUDITION_BASE = 16     // notes 16 + pad × 4 + layer audition one layer
 
 class Kitbash extends AudioWorkletProcessor {
   constructor(options) {
@@ -110,20 +111,21 @@ class Kitbash extends AudioWorkletProcessor {
     return !!this.sl[pad * LAYERS + j] && this.p[`p${pad}l${j}_level`] > MUTE_DB
   }
 
-  /** Start the layer voices of one hit. */
+  /** Start the layer voices of one hit. Notes 0–15 are the pads; notes
+   *  16–79 audition ONE layer (16 + pad × 4 + layer) through its pad — its
+   *  pan, tune, tone, drive and choke — so the editor hears the real sound. */
   hit(pad, vel) {
+    if (pad >= AUDITION_BASE && pad < AUDITION_BASE + SLOTS) {
+      const slot = pad - AUDITION_BASE
+      pad = (slot / LAYERS) | 0
+      this.choke(pad)
+      if (this.sl[slot]) this.startVoice(pad, slot % LAYERS, Math.min(1, Math.max(0, vel)))
+      return
+    }
     if (pad < 0 || pad >= PADS) return
     vel = Math.min(1, Math.max(0, vel))
     const p = this.p
-    // choke: cut the other pads of this pad's group
-    const g = Math.round(p[`p${pad}_choke`])
-    if (g > 0) {
-      for (let v = 0; v < MAX_VOICES; v++) {
-        if (this.vOn[v] && this.vPad[v] !== pad && Math.round(p[`p${this.vPad[v]}_choke`]) === g && this.vChoke[v] === 0) {
-          this.vChoke[v] = this.chokeLen
-        }
-      }
-    }
+    this.choke(pad)
     const on = []
     for (let j = 0; j < LAYERS; j++) if (this.layerOn(pad, j)) on.push(j)
     if (!on.length) return
@@ -134,6 +136,19 @@ class Kitbash extends AudioWorkletProcessor {
     else if (mode === 3) play = [on[Math.min(on.length - 1, Math.floor(this.rand() * on.length))]]
     else play = on
     for (const j of play) this.startVoice(pad, j, vel)
+  }
+
+  /** Choke: a hit on `pad` cuts the other pads of its group (5 ms fade). */
+  choke(pad) {
+    const p = this.p
+    const g = Math.round(p[`p${pad}_choke`])
+    if (g > 0) {
+      for (let v = 0; v < MAX_VOICES; v++) {
+        if (this.vOn[v] && this.vPad[v] !== pad && Math.round(p[`p${this.vPad[v]}_choke`]) === g && this.vChoke[v] === 0) {
+          this.vChoke[v] = this.chokeLen
+        }
+      }
+    }
   }
 
   startVoice(pad, j, vel) {
