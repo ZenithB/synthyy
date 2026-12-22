@@ -289,18 +289,10 @@ class NativeEngine implements EngineApi {
     }, 150)
   }
 
-  /** Full-doc re-push. A graph swap resets the Rust schedulers, so when the
-   *  transport is running we re-launch the mirrored session clips (anchored
-   *  at 0 while stopped) and resume at the current position.
-   *
-   *  Two things this MUST get right, both of which caused "playback stops
-   *  after editing a device; mute/unmute brings it back":
-   *   • A launch that hasn't reached its quantize boundary lives ONLY in the
-   *     Rust scheduler (mirrored here as `pending`). The swap wipes it, so it
-   *     has to be re-launched too — otherwise resolvePending later promotes it
-   *     into `parts` and the UI shows a clip playing that the engine dropped.
-   *   • Re-pushes must not overlap: every step here is a separate await, so
-   *     two in flight can interleave stop/launch/play and end up stopped. */
+  /** Full-doc re-push. The swap is seamless on the Rust side (playback
+   *  carries over, see repushOnce), including a launch still waiting for its
+   *  quantize boundary. Re-pushes must not overlap, so a second request
+   *  while one is in flight runs once after it. */
   private repushing = false
   private repushAgain = false
   private async repushNow() {
@@ -317,30 +309,15 @@ class NativeEngine implements EngineApi {
   }
 
   private async repushOnce() {
-    const wasPlaying = this.playFlag
-    const pos = this.positionTicks()
-    // snapshot before any await: the poll mutates both maps
-    const relaunch = new Map<string, string>() // trackId → sceneId
-    for (const [tid, p] of this.parts) relaunch.set(tid, p.key.split('|')[1])
-    for (const [tid, p] of this.pending) {
-      if (p.action === 'launch' && p.key) relaunch.set(tid, p.key.split('|')[1])
-    }
-    const restop = [...this.pending].filter(([, p]) => p.action === 'stop').map(([tid]) => tid)
+    // While playing, the audio thread hands the new graph the old one's
+    // playback (sf-engine EngineGraph::continue_from): launched clips,
+    // anchors, position, a note about to fire, and every unchanged
+    // instrument/effect instance with its ringing voices and tails. The old
+    // stop → re-launch → play-from-a-stale-position dance here dropped every
+    // note that fell in the gap (and jumped the playhead back) — missed drum
+    // hits on busy sessions whenever an edit forced a rebuild.
     try {
       await this.pushProject()
-      if (!wasPlaying) return
-      if (this.mode === 'arr') {
-        await invoke('transport_play', { mode: 'arr', fromTicks: pos })
-      } else {
-        await invoke('transport_stop')
-        // one atomic batch, transport left stopped (startFrom null), so every
-        // clip anchors together; then play resumes at the old position
-        const launches = [...relaunch].map(([trackId, sceneId]) => ({ trackId, sceneId }))
-        if (launches.length) await invoke('clips_launch', { launches, startFrom: null })
-        await invoke('transport_play', { mode: 'session', fromTicks: pos })
-        // a stop queued for the next boundary was dropped with the old graph
-        for (const tid of restop) invoke('clip_stop', { trackId: tid }).catch(() => {})
-      }
     } catch (e) {
       console.error('project re-push failed', e)
     }

@@ -108,6 +108,8 @@ pub fn swing_subdiv_ticks(subdiv: Option<&str>) -> f64 {
 #[derive(Debug, Clone, Copy)]
 pub struct Pending {
     pub fire_tick: f64,
+    /// The event's un-swung, un-humanized tick (what `relocate` seeks by).
+    pub base_tick: f64,
     pub pitch: u8,
     pub dur_ticks: f64,
     pub vel: f32,
@@ -267,6 +269,7 @@ impl TrackSched {
             }
             self.pending = Some(Pending {
                 fire_tick: fire,
+                base_tick,
                 pitch: ev.pitch,
                 dur_ticks: ev.dur_ticks,
                 vel,
@@ -278,12 +281,34 @@ impl TrackSched {
         let hold = now + 4.0 * 384.0;
         self.pending = Some(Pending {
             fire_tick: hold,
+            base_tick: hold,
             pitch: 0,
             dur_ticks: 0.0,
             vel: 0.0,
             audible: false,
         });
         Some(hold)
+    }
+
+    /// Graph swap while playing: continue `old`'s playback here. Session
+    /// mode re-launches the same clip (`scene` = its index in THIS graph) at
+    /// the same anchor; both modes then seek to `now`. A note `old` had
+    /// already rolled but not yet fired — swing or humanize pushed it past
+    /// `now` although its own tick is earlier, so the seek skips it — is
+    /// carried across, so a rebuild never drops a hit.
+    pub fn continue_from(&mut self, old: &TrackSched, scene: Option<usize>, mode: Mode, now: f64) {
+        if mode == Mode::Session {
+            if let Some(s) = scene {
+                self.launch(s, old.anchor);
+            }
+        }
+        self.relocate(mode, now);
+        if let Some(p) = old.pending {
+            let playing = mode == Mode::Arr || self.launched.is_some();
+            if playing && p.audible && p.base_tick < now - 1e-9 && p.fire_tick >= now - 1e-9 {
+                self.pending = Some(p);
+            }
+        }
     }
 
     /// Take the pending event if it is due at `now` (within `eps` ticks).

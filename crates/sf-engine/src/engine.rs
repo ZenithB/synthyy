@@ -523,7 +523,19 @@ impl Engine {
         // atomic refcount ops — the old bank can't deallocate on this thread
         // because the outgoing graph still holds a reference and its drop is
         // deferred to the off-thread collector.
-        while let Ok(g) = self.graph_rx.pop() {
+        while let Ok(mut g) = self.graph_rx.pop() {
+            // mid-play rebuild: the new graph carries on where the old one is
+            if self.transport.playing() {
+                if let Some(old) = self.graph.as_mut() {
+                    let (mode, now) = (self.transport.mode(), self.transport.ticks());
+                    g.continue_from(old, mode, now);
+                    // an edited loop region applies without a restart
+                    self.transport.loop_enabled =
+                        !self.loop_override_off && mode == Mode::Arr && g.loop_on;
+                    self.transport.loop_start = g.loop_start;
+                    self.transport.loop_end = (g.loop_start + 384.0).max(g.loop_end);
+                }
+            }
             self.meters = Arc::clone(&g.meters);
             self.graph = Some(g);
         }

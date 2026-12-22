@@ -45,6 +45,11 @@ pub(crate) const MAX_BUS_SENDS: usize = 16;
 
 pub(crate) struct FxSlot {
     pub dev: Box<dyn EffectDsp>,
+    /// Hash of the device's identity (id, type, sidechain source): the same
+    /// device keeps its live instance across a rebuild, with `vals` applied.
+    pub sig: u64,
+    /// The saved value of each `params` spec (None = not in the project).
+    pub vals: Vec<Option<f32>>,
     pub out: Smoother, // linear gain from FxJSON.out (dB)
     pub params: &'static [ParamSpec],
     pub gr_idx: usize,
@@ -283,6 +288,12 @@ const AUDIO_VOICES: usize = 6;
 pub(crate) struct TrackNode {
     pub is_bus: bool,
     pub inst: Box<dyn InstrumentDsp>,
+    /// Hash of the instrument's type + its sample buffers: the same
+    /// instrument keeps its live instance (ringing voices) across a rebuild,
+    /// with `inst_vals` applied.
+    pub inst_sig: u64,
+    /// The saved value of each `inst_params` spec (None = not in the project).
+    pub inst_vals: Vec<Option<f32>>,
     pub inst_params: &'static [ParamSpec],
     pub inst_out: Smoother,
     pub fx: Vec<FxSlot>,
@@ -548,6 +559,10 @@ pub struct DuckRoute {
 
 pub struct EngineGraph {
     pub(crate) tracks: Vec<TrackNode>,
+    /// Doc ids, index-aligned with `tracks` / the scene indices — matched
+    /// on a rebuild to carry playback over (see [`EngineGraph::continue_from`]).
+    pub(crate) track_ids: Vec<String>,
+    pub(crate) scene_ids: Vec<String>,
     /// Delay lines closing bus cycles (see [`BusOut::Delayed`]).
     back_edges: Vec<BackEdge>,
     /// Render order: non-bus tracks in doc order, then buses topologically.
@@ -639,6 +654,16 @@ struct BuildFx {
     ducks: Vec<(String, usize, i32)>, // (src track id, fx slot, pitch)
 }
 
+/// Content hash for carry-over across rebuilds: a device's identity string
+/// plus the identity of every sample buffer it was given.
+fn sig_of(json: &str, samples: &[usize]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    json.hash(&mut h);
+    samples.hash(&mut h);
+    h.finish()
+}
+
 fn build_fx_chain(
     fx_json: &[sf_project::project::FxJSON],
     sample_rate: f32,
@@ -670,6 +695,8 @@ fn build_fx_chain(
         }
         slots.push(FxSlot {
             dev,
+            sig: sig_of(&format!("{:?}|{}|{:?}|{:?}", f.id, f.r#type, f.src_track, f.src_pitch), &[]),
+            vals: fx_params(&f.r#type).iter().map(|sp| f.params.get(sp.key).map(|v| *v as f32)).collect(),
             out: snapped(db_to_lin(f.out.unwrap_or(0.0) as f32)),
             params: fx_params(&f.r#type),
             gr_idx: {
@@ -806,14 +833,17 @@ pub fn build_graph_full(
             inst.set_param(k, *v as f32);
         }
         // sample injection (set_sample is a defaulted no-op elsewhere)
+        let mut sample_ptrs: Vec<usize> = Vec::new();
         if let Some(b) = t.inst.sample_id.as_ref().and_then(|sid| bank.get(sid)) {
             inst.set_sample(0, Some(Arc::clone(b)));
+            sample_ptrs.push(Arc::as_ptr(b) as usize);
         }
         if let Some(ps) = &t.inst.pad_samples {
             for (k, sid) in ps {
                 if let (Ok(slot), Some(b)) = (k.parse::<u32>(), bank.get(sid)) {
                     if slot < 8 {
                         inst.set_sample(slot, Some(Arc::clone(b)));
+                        sample_ptrs.push(Arc::as_ptr(b) as usize);
                     }
                 }
             }
@@ -827,6 +857,7 @@ pub fn build_graph_full(
                     if p < 16 && l < 4 {
                         if let Some(b) = bank.get(sid) {
                             inst.set_sample(p * 4 + l, Some(Arc::clone(b)));
+                            sample_ptrs.push(Arc::as_ptr(b) as usize);
                         }
                     }
                 }
@@ -1055,9 +1086,17 @@ pub fn build_graph_full(
             }
         }
         let pad_bufs = || if pad_mask != 0 { vec![vec![0.0; MAX_BLOCK]; MAX_PADS] } else { Vec::new() };
+        let inst_sig = sig_of(
+            &format!("{}|{:?}|{:?}|{:?}", t.inst.r#type, t.inst.sample_id, t.inst.pad_samples, t.inst.layers),
+            &sample_ptrs,
+        );
+        let inst_vals: Vec<Option<f32>> =
+            ip.iter().map(|sp| t.inst.params.get(sp.key).map(|v| *v as f32)).collect();
         tracks.push(TrackNode {
             is_bus: bus,
             inst,
+            inst_sig,
+            inst_vals,
             inst_params: ip,
             inst_out: snapped(db_to_lin(t.inst.out.unwrap_or(0.0) as f32)),
             fx: built.slots,
@@ -1183,6 +1222,8 @@ pub fn build_graph_full(
     };
     let graph = EngineGraph {
         back_edges,
+        track_ids,
+        scene_ids,
         tracks,
         order,
         send_a_bus,
@@ -1215,7 +1256,77 @@ pub fn build_graph_full(
     (graph, resolver, midi_host)
 }
 
+/// Move every slot's device from `old` into `new` when its saved state is
+/// identical (same signature), so effect tails ring on through a rebuild.
+fn carry_fx(new: &mut [FxSlot], old: &mut [FxSlot]) {
+    let mut used = [false; 64];
+    for slot in new.iter_mut() {
+        for (oi, o) in old.iter_mut().enumerate() {
+            if oi < used.len() && !used[oi] && o.sig == slot.sig {
+                std::mem::swap(&mut slot.dev, &mut o.dev);
+                for (sp, v) in slot.params.iter().zip(slot.vals.iter()) {
+                    if let Some(v) = v {
+                        slot.dev.set_param(sp.key, *v);
+                    }
+                }
+                used[oi] = true;
+                break;
+            }
+        }
+    }
+}
+
 impl EngineGraph {
+    /// A rebuilt graph taking over while the transport runs (audio thread;
+    /// no allocation). Per track, matched by doc id: the playing clip,
+    /// launch anchor and position continue, and an instrument or effect
+    /// whose saved state is unchanged keeps its live instance — ringing
+    /// voices, delay and reverb tails — so editing during playback no
+    /// longer drops or cuts notes. The outgoing graph (holding the fresh,
+    /// unused instances) is freed off-thread as before.
+    pub(crate) fn continue_from(&mut self, old: &mut EngineGraph, mode: Mode, now: f64) {
+        for ni in 0..self.tracks.len() {
+            let Some(oi) = old.track_ids.iter().position(|id| *id == self.track_ids[ni]) else {
+                continue;
+            };
+            if old.tracks[oi].is_bus != self.tracks[ni].is_bus {
+                continue;
+            }
+            let scene = old.tracks[oi]
+                .sched
+                .launched_scene()
+                .and_then(|s| old.scene_ids.get(s))
+                .and_then(|sid| self.scene_ids.iter().position(|x| x == sid));
+            self.tracks[ni].sched.continue_from(&old.tracks[oi].sched, scene, mode, now);
+            if scene.is_some() {
+                self.midi_mod_relaunch(ni);
+            }
+            if old.tracks[oi].inst_sig == self.tracks[ni].inst_sig {
+                let tr = &mut self.tracks[ni];
+                std::mem::swap(&mut tr.inst, &mut old.tracks[oi].inst);
+                for (sp, v) in tr.inst_params.iter().zip(tr.inst_vals.iter()) {
+                    if let Some(v) = v {
+                        tr.inst.set_param(sp.key, *v);
+                    }
+                }
+            }
+            carry_fx(&mut self.tracks[ni].fx, &mut old.tracks[oi].fx);
+            // the Feedback bus keeps its loop (delay-line contents) ringing
+            if let (Some(nf), Some(of)) = (self.tracks[ni].fb.as_mut(), old.tracks[oi].fb.as_mut()) {
+                if nf.delay_samples == of.delay_samples {
+                    std::mem::swap(&mut nf.dl, &mut of.dl);
+                    std::mem::swap(&mut nf.dr, &mut of.dr);
+                }
+            }
+        }
+        carry_fx(&mut self.master_fx, &mut old.master_fx);
+        // the master limiter (a compressor port) delays ~6 ms to look ahead:
+        // a fresh one would drop the audio in the old one's delay line and
+        // output 6 ms of silence — a dropout on every rebuild. Same settings
+        // in every graph, so the live instance simply continues.
+        std::mem::swap(&mut self.limiter, &mut old.limiter);
+    }
+
     /// Next launch boundary in ticks (engine-tone nextBoundaryTicks).
     pub fn next_boundary_ticks(&self, cur_ticks: f64) -> f64 {
         let cur = cur_ticks.round();
