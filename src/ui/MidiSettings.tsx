@@ -15,6 +15,7 @@ import { useLearn } from './midiLearnMenu'
 import { Icon } from './icons'
 
 function targetLabel(t: LearnTarget) {
+  if (t.kind === 'ctl') return t.label
   if (t.kind === 'bank') {
     const b = bankById(t.bankId)
     return b ? `${b.name} · slot ${t.slot + 1}` : `Bank slot ${t.slot + 1} (bank deleted)`
@@ -69,13 +70,19 @@ export function MidiSettings() {
             onChange={v => setMidiSettings({ velocity: v === 'on' })} />
         </div>
         <div className="midi-note">Kitbash and Drum Kit pads play through their own device (Kitbash is always polyphonic, 32 voices).</div>
+        <div className="midi-row">
+          <span className="midi-row-label">Buttons that send CC</span>
+          <Seg value={s.ccButtons} options={[['momentary', 'Press flips'], ['latch', 'Button holds state']]}
+            onChange={v => setMidiSettings({ ccButtons: v })} />
+        </div>
+        <div className="midi-note">For on/off controls mapped to a controller button. Press flips: each press turns the control on or off (most pads and buttons). Button holds state: for buttons that light up and send on (127) / off (0) themselves. Notes always flip.</div>
 
         <div className="midi-maps-head">
           <span>Mappings ({maps.length})</span>
           {maps.length > 0 && <button className="bbtn" onClick={clearAllMappings}>Clear all</button>}
         </div>
         {maps.length === 0
-          ? <div className="midi-note">None yet — right-click a Bank slot, Kitbash pad or Drum Kit pad and choose “MIDI learn”.</div>
+          ? <div className="midi-note">None yet — right-click any knob, on/off button, clip or scene launch, Bank slot or pad and choose “MIDI learn”.</div>
           : (
             <div className="midi-maps">
               {maps.map(m => (

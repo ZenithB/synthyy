@@ -7,6 +7,9 @@ import { clamp } from '../types'
 import { useRaf } from './hooks'
 import { Icon } from './icons'
 import { promptDialog } from './dialogs'
+import { learnMenuItems, LearnBadge } from './midiLearnMenu'
+import { ctlSpec, registerLive } from '../audio/controls'
+import type { CtlSpec } from '../audio/controls'
 
 export function capturePointer(e: React.PointerEvent) {
   try { (e.target as HTMLElement).setPointerCapture(e.pointerId) } catch { /* synthetic events */ }
@@ -67,7 +70,11 @@ function fromNorm(n: number, s: ParamSpec) {
   return clamp(v, s.min, s.max)
 }
 
-export function Knob({ spec, value, onChange, size = 36, accent, disabled = false, disabledInfo }: {
+/** MIDI learn on a knob: the control address (audio/controls.ts), a label for
+ *  the mapping list, and optional menu entries shown above the learn items. */
+export type KnobLearn = { id: string; label: string; menu?: () => MenuItem[] }
+
+export function Knob({ spec, value, onChange, size = 36, accent, disabled = false, disabledInfo, learn }: {
   spec: ParamSpec
   value: number
   onChange: (v: number) => void
@@ -75,8 +82,20 @@ export function Knob({ spec, value, onChange, size = 36, accent, disabled = fals
   accent?: string
   disabled?: boolean        // greyed + inert (e.g. Decay on a sampled drum pad)
   disabledInfo?: string
+  learn?: KnobLearn
 }) {
   const [drag, setDrag] = useState(false)
+  // panel-local knobs ("live|…") are driven through their current onChange
+  const changeRef = useRef(onChange)
+  changeRef.current = onChange
+  const liveId = learn?.id.startsWith('live|') ? learn.id : null
+  useEffect(() => liveId ? registerLive(liveId, { onChange: v => changeRef.current(v) }) : undefined, [liveId])
+  const learnT = learn ? { kind: 'ctl' as const, id: learn.id, label: learn.label, spec: ctlSpec(spec) } : null
+  const onContextMenu = learnT ? (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const extra = learn!.menu?.() ?? []
+    openMenu(e, [...extra, ...(extra.length ? ['sep' as const] : []), ...learnMenuItems(learnT, learn!.label)])
+  } : undefined
   const norm = toNorm(clamp(value ?? spec.def, spec.min, spec.max), spec)
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -105,8 +124,10 @@ export function Knob({ spec, value, onChange, size = 36, accent, disabled = fals
 
   return (
     <div className={`knob ${drag ? 'dragging' : ''} ${disabled ? 'disabled' : ''}`} style={{ width: size + 12 }}
-      data-info={disabled ? (disabledInfo ?? `${spec.label} has no effect here`) : `${spec.label}: drag to change, Shift = fine, double-click = reset`}
+      data-info={disabled ? (disabledInfo ?? `${spec.label} has no effect here`) : `${spec.label}: drag to change, Shift = fine, double-click = reset${learnT ? ', right-click = MIDI learn' : ''}`}
+      onContextMenu={onContextMenu}
       onDoubleClick={() => { if (!disabled) onChange(spec.def) }}>
+      {learnT && <LearnBadge t={learnT} />}
       <svg width={size} height={size} onPointerDown={onPointerDown}>
         <circle cx={r} cy={r} r={r - 3} className="knob-track" />
         {norm > 0.004 && <path d={`M ${x1} ${y1} A ${r - 3} ${r - 3} 0 ${large} 1 ${x2} ${y2}`} className="knob-arc" style={accent ? { stroke: accent } : undefined} />}
@@ -120,8 +141,8 @@ export function Knob({ spec, value, onChange, size = 36, accent, disabled = fals
 
 // ---------------- Fader + Meter ----------------
 
-export function Fader({ value, min = -48, max = 6, onChange, height = 76 }: {
-  value: number; min?: number; max?: number; onChange: (v: number) => void; height?: number
+export function Fader({ value, min = -48, max = 6, onChange, height = 76, learn }: {
+  value: number; min?: number; max?: number; onChange: (v: number) => void; height?: number; learn?: KnobLearn
 }) {
   const norm = clamp((value - min) / (max - min), 0, 1)
   const ref = useRef<HTMLDivElement>(null)
@@ -138,7 +159,9 @@ export function Fader({ value, min = -48, max = 6, onChange, height = 76 }: {
   }
   return (
     <div ref={ref} className="fader" style={{ height }} onPointerDown={drag}
-      onDoubleClick={() => onChange(0)} data-info="Track volume (dB). Double-click resets to 0">
+      onContextMenu={learn ? learnContext(learn.id, learn.label, [], { min, max, def: 0 }) : undefined}
+      onDoubleClick={() => onChange(0)} data-info={`Track volume (dB). Double-click resets to 0${learn ? '. Right-click: MIDI learn' : ''}`}>
+      {learn && <CtlBadge id={learn.id} label={learn.label} />}
       <div className="fader-fill" style={{ height: `${norm * 100}%` }} />
       <div className="fader-handle" style={{ bottom: `calc(${norm * 100}% - 4px)` }} />
     </div>
@@ -164,8 +187,8 @@ function HFaderMeter({ getDb }: { getDb: () => number }) {
 // Horizontal sibling of Fader — for narrow track heads where a vertical fader
 // won't fit. Same dB range/snap and the same window-level drag handling.
 // Pass `getDb` to overlay a live level meter (the slider doubles as a meter).
-export function HFader({ value, min = -48, max = 6, onChange, width = 100, getDb }: {
-  value: number; min?: number; max?: number; onChange: (v: number) => void; width?: number; getDb?: () => number
+export function HFader({ value, min = -48, max = 6, onChange, width = 100, getDb, learn }: {
+  value: number; min?: number; max?: number; onChange: (v: number) => void; width?: number; getDb?: () => number; learn?: KnobLearn
 }) {
   const norm = clamp((value - min) / (max - min), 0, 1)
   const ref = useRef<HTMLDivElement>(null)
@@ -182,7 +205,9 @@ export function HFader({ value, min = -48, max = 6, onChange, width = 100, getDb
   }
   return (
     <div ref={ref} className={`hfader ${getDb ? 'metered' : ''}`} style={{ width }} onPointerDown={drag}
-      onDoubleClick={e => { e.stopPropagation(); onChange(0) }} data-info="Track volume (dB). Drag left/right; double-click resets to 0">
+      onContextMenu={learn ? learnContext(learn.id, learn.label, [], { min, max, def: 0 }) : undefined}
+      onDoubleClick={e => { e.stopPropagation(); onChange(0) }} data-info={`Track volume (dB). Drag left/right; double-click resets to 0${learn ? '. Right-click: MIDI learn' : ''}`}>
+      {learn && <CtlBadge id={learn.id} label={learn.label} />}
       {getDb && <HFaderMeter getDb={getDb} />}
       <div className="hfader-fill" style={{ width: `${norm * 100}%` }} />
       <div className="hfader-handle" style={{ left: `calc(${norm * 100}% - 3px)` }} />
@@ -344,6 +369,21 @@ function MenuList({ items, x, y, flipX, onPick }: {
     </div>,
     document.body,
   )
+}
+
+/** Right-click handler for an on/off button or launch button: optional
+ *  existing menu entries, then MIDI learn. Stops the event so a parent's
+ *  own right-click menu (e.g. the track header) doesn't open instead. */
+export function learnContext(id: string, label: string, base: MenuItem[] = [], spec?: CtlSpec) {
+  return (e: React.MouseEvent) => {
+    e.stopPropagation()
+    openMenu(e, [...base, ...(base.length ? ['sep' as const] : []), ...learnMenuItems({ kind: 'ctl', id, label, spec }, label)])
+  }
+}
+
+/** Badge for a learnable button (mapped note/CC, or "learn…"). */
+export function CtlBadge({ id, label }: { id: string; label: string }) {
+  return <LearnBadge t={{ kind: 'ctl', id, label }} />
 }
 
 export function ContextMenuHost() {

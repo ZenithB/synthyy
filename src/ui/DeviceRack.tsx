@@ -17,7 +17,8 @@ import {
 import { attemptBusSend, assignKitToTrack } from './actions'
 import { useUI, toast } from '../state/store'
 import { useY, useRaf } from './hooks'
-import { Knob, openMenu, beginVDrag, MenuItem } from './widgets'
+import { Knob, openMenu, beginVDrag, MenuItem, learnContext, CtlBadge } from './widgets'
+import { ctlSpec, paramRange } from '../audio/controls'
 import {
   INSTRUMENTS, EFFECTS, instSchema, fxSchema, defaultsFor, fxByGroup,
   LFO_SHAPES, LFO_DIVS, LFO_PARAMS, MIDI_FX, midiFxSchema, mixSpec, fmtPct, fmtDb, ParamSpec,
@@ -59,26 +60,23 @@ function DeviceOut({ trackId, deviceId, out, onChange }: { trackId: string; devi
   return (
     <div className="device-out" data-info="Output level (pre-meter) — trim this device before the next">
       <DevMeter trackId={trackId} deviceId={deviceId} />
-      <Knob spec={OUT_SPEC} value={out} onChange={onChange} size={30} />
+      <Knob spec={OUT_SPEC} value={out} onChange={onChange} size={30}
+        learn={deviceId === 'inst'
+          ? { id: `iout|${trackId}`, label: `${tname(trackId)} · Instrument out` }
+          : { id: `fout|${trackId}|${deviceId}`, label: `${tname(trackId)} · ${fxName(trackId, deviceId)} out` }} />
     </div>
   )
 }
 
-function targetRange(track: Y.Map<any>, dest: string, fxId: string, pkey: string): [number, number] {
-  let spec
-  if (dest === 'inst') spec = instSchema(track.get('inst').get('type')).params.find(s => s.key === pkey)
-  else if (dest === 'mix') spec = mixSpec(pkey)
-  else if (dest === 'send') return [0, 1]         // A/B send level
-  else if (dest === 'lfo') spec = LFO_PARAMS[2]   // another LFO's rate (Hz)
-  else if (dest === 'midi') {
-    const mfx = track.get('midifx') as Y.Array<Y.Map<any>> | undefined
-    if (mfx) for (let i = 0; i < mfx.length; i++) if (mfx.get(i).get('id') === fxId) { spec = midiFxSchema(mfx.get(i).get('type')).params.find(s => s.key === pkey); break }
-  } else {
-    const fxArr = track.get('fx') as Y.Array<Y.Map<any>>
-    for (let i = 0; i < fxArr.length; i++) if (fxArr.get(i).get('id') === fxId) { spec = fxSchema(fxArr.get(i).get('type')).params.find(s => s.key === pkey); break }
-  }
-  return spec ? [spec.min, spec.max] : [0, 1]
+/** "Bass" / "Master" — the prefix of MIDI-learn labels. */
+const tname = (trackId: string) => trackId === 'master' ? 'Master' : (trackById(trackId)?.get('name') ?? 'Track')
+const fxName = (trackId: string, fxId: string) => {
+  const arr = (trackId === 'master' ? masterFx : trackById(trackId)?.get('fx')) as Y.Array<Y.Map<any>> | undefined
+  const f = arr?.toArray().find(x => x.get('id') === fxId)
+  return f ? fxSchema(f.get('type')).label : 'Effect'
 }
+
+const targetRange = paramRange   // shared with MIDI-learned macros (audio/controls.ts)
 
 // All parameters on a track that an LFO or macro can modulate — instrument
 // params, effect params, the A/B send levels, and the MIDI-fx params.
@@ -118,6 +116,7 @@ function LfoScope({ lfoId }: { lfoId: string }) {
 
 function LfoCard({ trackId, track, lfo }: { trackId: string; track: Y.Map<any>; lfo: Y.Map<any> }) {
   const id = lfo.get('id') as string
+  const lfoNum = (track.get('lfos') as Y.Array<Y.Map<any>>).toArray().findIndex(l => l.get('id') === id) + 1
   const on = !!lfo.get('on')
   const sync = !!lfo.get('sync')
   const targets = modTargets(track)
@@ -153,7 +152,8 @@ function LfoCard({ trackId, track, lfo }: { trackId: string; track: Y.Map<any>; 
   return (
     <div className={`device lfo-device ${on ? '' : 'bypassed'}`}>
       <div className="device-head">
-        <button className={`power ${on ? 'on' : ''}`} data-info="Enable / disable this LFO" onClick={() => setLfoField(trackId, id, 'on', on ? 0 : 1, on ? 'Disable LFO' : 'Enable LFO')}><Icon name="power" size={13} /></button>
+        <button className={`power ${on ? 'on' : ''}`} data-info="Enable / disable this LFO (right-click: MIDI learn)" onClick={() => setLfoField(trackId, id, 'on', on ? 0 : 1, on ? 'Disable LFO' : 'Enable LFO')}
+          onContextMenu={learnContext(`lfoon|${trackId}|${id}`, `${tname(trackId)} · LFO ${lfoNum} on/off`)}><Icon name="power" size={13} /><CtlBadge id={`lfoon|${trackId}|${id}`} label="" /></button>
         <span className="device-title"><Icon name="lfo" size={13} /> LFO</span>
         <LfoScope lfoId={id} />
         <span className="device-actions">
@@ -172,11 +172,14 @@ function LfoCard({ trackId, track, lfo }: { trackId: string; track: Y.Map<any>; 
               onChange={e => setLfoField(trackId, id, 'rate', +e.target.value)}>
               {LFO_DIVS.map((d, i) => <option key={d} value={i}>{d}</option>)}
             </select>
-          : <Knob spec={LFO_PARAMS[2]} value={lfo.get('hz') ?? 1} onChange={v => setLfoField(trackId, id, 'hz', v)} size={34} />}
+          : <Knob spec={LFO_PARAMS[2]} value={lfo.get('hz') ?? 1} onChange={v => setLfoField(trackId, id, 'hz', v)} size={34}
+              learn={{ id: `lfo|${trackId}|${id}|hz`, label: `${tname(trackId)} · LFO ${lfoNum} rate` }} />}
       </div>
       <div className="lfo-row">
-        <Knob spec={LFO_PARAMS[0]} value={lfo.get('depth') ?? 0.5} onChange={v => setLfoField(trackId, id, 'depth', v)} size={36} />
-        <Knob spec={LFO_PARAMS[1]} value={lfo.get('phase') ?? 0} onChange={v => setLfoField(trackId, id, 'phase', v)} size={36} />
+        <Knob spec={LFO_PARAMS[0]} value={lfo.get('depth') ?? 0.5} onChange={v => setLfoField(trackId, id, 'depth', v)} size={36}
+          learn={{ id: `lfo|${trackId}|${id}|depth`, label: `${tname(trackId)} · LFO ${lfoNum} depth` }} />
+        <Knob spec={LFO_PARAMS[1]} value={lfo.get('phase') ?? 0} onChange={v => setLfoField(trackId, id, 'phase', v)} size={36}
+          learn={{ id: `lfo|${trackId}|${id}|phase`, label: `${tname(trackId)} · LFO ${lfoNum} phase` }} />
         <button className={`macro-label lfo-target ${assigned.length ? 'mapped' : ''}`}
           data-info="Map this LFO to one or more parameters — • marks assigned ones; click an entry to toggle"
           onClick={mapMenu}>
@@ -352,6 +355,7 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
                   spec={{ ...spec, label: suffix[0].toUpperCase() + suffix.slice(1) }}
                   value={params.get(spec.key) ?? spec.def}
                   onChange={v => setInstParam(trackId, spec.key, v)}
+                  learn={{ id: `inst|${trackId}|${spec.key}`, label: `${tname(trackId)} · ${DRUM_PADS[pad]} ${suffix}` }}
                   size={40}
                   disabled={padIsSampled && suffix === 'decay'}
                   disabledInfo="Decay has no effect on a sampled pad — the whole sample plays (Tune repitches it, Level sets its volume)"
@@ -363,7 +367,8 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
       ) : (
         <div className="knob-row">
           {schema.params.map(spec => (
-            <Knob key={spec.key} spec={spec} value={params.get(spec.key) ?? spec.def} onChange={v => setInstParam(trackId, spec.key, v)} size={38} />
+            <Knob key={spec.key} spec={spec} value={params.get(spec.key) ?? spec.def} onChange={v => setInstParam(trackId, spec.key, v)} size={38}
+              learn={{ id: `inst|${trackId}|${spec.key}`, label: `${tname(trackId)} · ${schema.label} ${spec.label}` }} />
           ))}
         </div>
       )}
@@ -417,6 +422,7 @@ function MultibandCard({ trackId, fxId, params }: { trackId: string; fxId: strin
   const set = (k: string, v: number) => { setFxParam(trackId, fxId, k, v); force(n => n + 1) }
   const sch = fxSchema('mbcomp')
   const spec = (k: string) => sch.params.find(p => p.key === k)!
+  const lrn = (k: string, label: string) => ({ id: `fx|${trackId}|${fxId}|${k}`, label: `${tname(trackId)} · Multiband ${label}` })
 
   const mode = g('mode', 0) | 0
   const xlo = g('xlo', 250), xhi = g('xhi', 2500)
@@ -473,12 +479,12 @@ function MultibandCard({ trackId, fxId, params }: { trackId: string; fxId: strin
       <div className="mb-controls">
         <button className={`tbtn mb-mode ${mode ? 'expand' : ''}`} data-info="Switch between multiband compression and downward expansion"
           onClick={() => set('mode', mode ? 0 : 1)}>{mode ? 'Expand' : 'Comp'}</button>
-        <Knob spec={spec('attack')} value={g('attack', 0.02)} onChange={v => set('attack', v)} size={34} />
-        <Knob spec={spec('release')} value={g('release', 0.18)} onChange={v => set('release', v)} size={34} />
+        <Knob spec={spec('attack')} value={g('attack', 0.02)} onChange={v => set('attack', v)} size={34} learn={lrn('attack', 'Attack')} />
+        <Knob spec={spec('release')} value={g('release', 0.18)} onChange={v => set('release', v)} size={34} learn={lrn('release', 'Release')} />
         {[0, 1, 2].map(i => (
           <div key={i} className="mb-bandctl">
-            <Knob spec={{ ...spec(`b${i}_ratio`), label: 'Ratio' }} value={g(`b${i}_ratio`, 2)} onChange={v => set(`b${i}_ratio`, v)} size={32} />
-            <Knob spec={{ ...spec(`b${i}_gain`), label: 'Gain' }} value={g(`b${i}_gain`, 0)} onChange={v => set(`b${i}_gain`, v)} size={32} />
+            <Knob spec={{ ...spec(`b${i}_ratio`), label: 'Ratio' }} value={g(`b${i}_ratio`, 2)} onChange={v => set(`b${i}_ratio`, v)} size={32} learn={lrn(`b${i}_ratio`, `band ${i + 1} ratio`)} />
+            <Knob spec={{ ...spec(`b${i}_gain`), label: 'Gain' }} value={g(`b${i}_gain`, 0)} onChange={v => set(`b${i}_gain`, v)} size={32} learn={lrn(`b${i}_gain`, `band ${i + 1} gain`)} />
           </div>
         ))}
       </div>
@@ -648,7 +654,8 @@ function RateControl({ trackId, fxId, params, spec }: { trackId: string; fxId: s
   return (
     <div className="rate-ctl">
       <Knob spec={knobSpec} value={params.get(knobSpec.key) ?? knobSpec.def}
-        onChange={v => setFxParam(trackId, fxId, knobSpec.key, v)} size={38} />
+        onChange={v => setFxParam(trackId, fxId, knobSpec.key, v)} size={38}
+        learn={{ id: `fx|${trackId}|${fxId}|${knobSpec.key}`, label: `${tname(trackId)} · ${fxName(trackId, fxId)} rate (${RATE_MODES[mode]})` }} />
       <button className="rate-mode" onClick={() => setFxParam(trackId, fxId, 'rateMode', (mode + 1) % 3)}
         data-info="Rate mode — Sync: tempo divisions · Low: 0.01–300Hz · High: 301Hz–1kHz">
         {RATE_MODES[mode]}
@@ -709,7 +716,8 @@ function FxCard({ trackId, fx }: { trackId: string; fx: Y.Map<any> }) {
   return (
     <div className={`device fx-device ${on ? '' : 'bypassed'} ${WIDE_FX.has(type) ? 'mbcomp-device' : ''}`}>
       <div className="device-head">
-        <button className={`power ${on ? 'on' : ''}`} data-info="Bypass effect" onClick={() => setFxOn(trackId, fxId, !on)}><Icon name="power" size={13} /></button>
+        <button className={`power ${on ? 'on' : ''}`} data-info="Bypass effect (right-click: MIDI learn)" onClick={() => setFxOn(trackId, fxId, !on)}
+          onContextMenu={learnContext(`fxon|${trackId}|${fxId}`, `${tname(trackId)} · ${schema.label} on/off`)}><Icon name="power" size={13} /><CtlBadge id={`fxon|${trackId}|${fxId}`} label="" /></button>
         <span className="device-title"><Icon name={schema.icon} size={13} /> {schema.label}</span>
         <span className="device-actions">
           <button className="icon-btn" data-info="Move effect earlier in the chain" onClick={() => moveFx(trackId, fxId, -1)}><Icon name="chevL" size={11} /></button>
@@ -728,7 +736,8 @@ function FxCard({ trackId, fx }: { trackId: string; fx: Y.Map<any> }) {
               ? <RateControl key={spec.key} trackId={trackId} fxId={fxId} params={params} spec={spec} />
               : spec.menu && spec.steps
                 ? (
-                  <label key={spec.key} className="fx-menu" data-info={`${schema.label} ${spec.label}`}>
+                  <label key={spec.key} className="fx-menu" data-info={`${schema.label} ${spec.label} (right-click: MIDI learn — a knob or encoder steps through the list)`}
+                    onContextMenu={learnContext(`fx|${trackId}|${fxId}|${spec.key}`, `${tname(trackId)} · ${schema.label} ${spec.label}`, [], ctlSpec(spec))}>
                     <span className="fx-menu-label">{spec.label}</span>
                     <select className="device-select" value={Math.round(params.get(spec.key) ?? spec.def)}
                       onChange={e => setFxParam(trackId, fxId, spec.key, +e.target.value)}>
@@ -736,7 +745,8 @@ function FxCard({ trackId, fx }: { trackId: string; fx: Y.Map<any> }) {
                     </select>
                   </label>
                 )
-                : <Knob key={spec.key} spec={spec} value={params.get(spec.key) ?? spec.def} onChange={v => setFxParam(trackId, fxId, spec.key, v)} size={38} />)}
+                : <Knob key={spec.key} spec={spec} value={params.get(spec.key) ?? spec.def} onChange={v => setFxParam(trackId, fxId, spec.key, v)} size={38}
+                    learn={{ id: `fx|${trackId}|${fxId}|${spec.key}`, label: `${tname(trackId)} · ${schema.label} ${spec.label}` }} />)}
           </div>
           {type === 'duck' && <DuckSource trackId={trackId} fxId={fxId} fx={fx} />}
           {hasGr && <GrMeter trackId={trackId} fxId={fxId} max={grMax} />}
@@ -819,7 +829,8 @@ function MidiFxCard({ trackId, fx }: { trackId: string; fx: Y.Map<any> }) {
   return (
     <div className={`device midifx-device ${on ? '' : 'bypassed'}`}>
       <div className="device-head">
-        <button className={`power ${on ? 'on' : ''}`} data-info="Bypass" onClick={() => setMidiFxOn(trackId, id, !on)}><Icon name="power" size={13} /></button>
+        <button className={`power ${on ? 'on' : ''}`} data-info="Bypass (right-click: MIDI learn)" onClick={() => setMidiFxOn(trackId, id, !on)}
+          onContextMenu={learnContext(`mfxon|${trackId}|${id}`, `${tname(trackId)} · ${schema.label} on/off`)}><Icon name="power" size={13} /><CtlBadge id={`mfxon|${trackId}|${id}`} label="" /></button>
         <span className="device-title"><Icon name={schema.icon} size={13} /> {schema.label}</span>
         <span className="device-actions">
           <button className="icon-btn" data-info="Remove" onClick={() => removeMidiFx(trackId, id)}><Icon name="close" size={11} /></button>
@@ -829,7 +840,8 @@ function MidiFxCard({ trackId, fx }: { trackId: string; fx: Y.Map<any> }) {
         ? <div className="midifx-note">Forces notes into the project scale</div>
         : <div className="knob-row">
             {schema.params.map(spec => (
-              <Knob key={spec.key} spec={spec} value={params.get(spec.key) ?? spec.def} onChange={v => setMidiFxParam(trackId, id, spec.key, v)} size={34} />
+              <Knob key={spec.key} spec={spec} value={params.get(spec.key) ?? spec.def} onChange={v => setMidiFxParam(trackId, id, spec.key, v)} size={34}
+                learn={{ id: `mfx|${trackId}|${id}|${spec.key}`, label: `${tname(trackId)} · ${schema.label} ${spec.label}` }} />
             ))}
           </div>}
       {showArpSelect && <ArpSelect trackId={trackId} id={id} sel={(params.get('sel') ?? 1) | 0} />}
@@ -853,7 +865,8 @@ function SendsCard({ trackId, track }: { trackId: string; track: Y.Map<any> }) {
       <div className="knob-row">
         {isFeedback && (
           <span data-info="Feedback loop — how much of this bus's output loops back into itself (through a short delay). The destination is locked to itself.">
-            <Knob spec={fbSpec} value={(sends?.get(trackId) as number) ?? 0.3} onChange={v => setBusSend(trackId, trackId, v)} size={36} accent="var(--accent2)" />
+            <Knob spec={fbSpec} value={(sends?.get(trackId) as number) ?? 0.3} onChange={v => setBusSend(trackId, trackId, v)} size={36} accent="var(--accent2)"
+              learn={{ id: `send|${trackId}|${trackId}`, label: `${tname(trackId)} · feedback` }} />
           </span>
         )}
         {buses.length === 0 && !isFeedback
@@ -861,7 +874,8 @@ function SendsCard({ trackId, track }: { trackId: string; track: Y.Map<any> }) {
           : buses.map(b => {
             const bid = b.get('id') as string
             const spec: ParamSpec = { key: `bus-${bid}`, label: `→ ${b.get('name')}`, min: 0, max: 1, def: 0, fmt: fmtPct }
-            return <Knob key={bid} spec={spec} value={(sends?.get(bid) as number) ?? 0} onChange={v => attemptBusSend(trackId, bid, v)} size={36} />
+            return <Knob key={bid} spec={spec} value={(sends?.get(bid) as number) ?? 0} onChange={v => attemptBusSend(trackId, bid, v)} size={36}
+              learn={{ id: `send|${trackId}|${bid}`, label: `${tname(trackId)} · send → ${b.get('name')}` }} />
           })}
       </div>
     </div>
@@ -892,7 +906,7 @@ function MacroPanel({ trackId, track }: { trackId: string; track: Y.Map<any> }) 
           const mKeys = new Set(mTargets.map(x => `${x.get('dest')}|${x.get('fxId') || ''}|${x.get('pkey')}`))
           // menu shared by the label click AND a right-click on the knob itself:
           // • marks assigned params; clicking an entry toggles the assignment
-          const mapMenu = (e: React.MouseEvent) => openMenu(e, [
+          const mapItems = (): MenuItem[] => [
             ...(nTargets ? [{ label: <><Icon name="close" size={11} /> Clear {nTargets} mapping{nTargets > 1 ? 's' : ''}</>, fn: () => clearMacroTargets(trackId, i) } as const, 'sep' as const] : []),
             ...targets.map(t => ({
               label: (mKeys.has(targetVal(t)) ? '• ' : '') + t.label,
@@ -900,12 +914,14 @@ function MacroPanel({ trackId, track }: { trackId: string; track: Y.Map<any> }) 
                 ? removeMacroTarget(trackId, i, t.dest, t.fxId, t.pkey)
                 : addMacroTarget(trackId, i, t.dest, t.fxId, t.pkey),
             })),
-          ])
+          ]
+          const mapMenu = (e: React.MouseEvent) => openMenu(e, mapItems())
           return (
             <div key={i} className="macro-cell">
-              <span onContextMenu={mapMenu} data-info="Right-click to map this macro to parameters">
+              <span data-info="Right-click to map this macro to parameters, or to MIDI learn it">
                 <Knob spec={MACRO_SPEC} value={m.get('value') ?? 0} onChange={v => setMacroValue(trackId, i, v, ranges)} size={34}
-                  accent={nTargets ? 'var(--accent2)' : undefined} />
+                  accent={nTargets ? 'var(--accent2)' : undefined}
+                  learn={{ id: `macro|${trackId}|${i}`, label: `${tname(trackId)} · ${m.get('name') || `Macro ${i + 1}`}`, menu: mapItems }} />
               </span>
               <button className={`macro-label ${nTargets ? 'mapped' : ''}`}
                 data-info={nTargets ? `${nTargets} mapped — click to remap (• = assigned, click to toggle)` : 'Click to map this macro to parameters'}

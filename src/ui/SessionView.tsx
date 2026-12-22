@@ -14,7 +14,7 @@ import { engine } from '../audio/engine'
 import { grab } from '../audio/bank'
 import { setUI, ui, useUI, toast } from '../state/store'
 import { useY, useYShallow, useRaf } from './hooks'
-import { Fader, MeterBar, Knob, openMenu, ColorRow, MenuItem, InlineRename } from './widgets'
+import { Fader, MeterBar, Knob, openMenu, ColorRow, MenuItem, InlineRename, learnContext, CtlBadge } from './widgets'
 import { peersList, subscribeAwareness, awarenessVersion, setPresence } from '../state/net'
 import { Icon } from './icons'
 import { TrackInput } from './TrackInput'
@@ -214,6 +214,7 @@ function ClipSlot({ track, sceneId }: { track: Y.Map<any>; sceneId: string }) {
       <button
         className="slot-play"
         style={{ color: st.playing ? 'var(--ok)' : color }}
+        onContextMenu={learnContext(`clip|${trackId}|${sceneId}`, `${trackById(trackId)?.get('name') ?? 'Track'} · launch “${name}”`, menuItems)}
         onClick={e => {
           e.stopPropagation()
           if (st.playing && !st.queued) engine.stopClip(trackId)
@@ -221,6 +222,7 @@ function ClipSlot({ track, sceneId }: { track: Y.Map<any>; sceneId: string }) {
         }}
       >
         <Icon name={st.playing && !st.stopQueued ? 'stop' : 'play'} size={11} />
+        <CtlBadge id={`clip|${trackId}|${sceneId}`} label="" />
       </button>
       {renaming
         ? <InlineRename value={name} onDone={v => { setRenaming(false); if (v) setClipField({ kind: 'session', trackId, sceneId }, 'name', v) }} />
@@ -282,7 +284,8 @@ function TrackHeader({ track, onReorder, dragging }: { track: Y.Map<any>; onReor
           className={`tbtn arm ${isArmed ? 'on' : ''}`}
           data-info="Arm: route your keyboard/MIDI to this track (and record into it)"
           onClick={e => { e.stopPropagation(); setUI({ armTrackId: isArmed ? null : trackId }) }}
-        ><Icon name="rec" size={9} /></button>}
+          onContextMenu={learnContext(`arm|${trackId}`, `${track.get('name')} · arm`)}
+        ><Icon name="rec" size={9} /><CtlBadge id={`arm|${trackId}`} label="" /></button>}
         <button
           className="tbtn grab"
           data-info="Grab: save what this track just played into the Bank (or press N)"
@@ -292,17 +295,21 @@ function TrackHeader({ track, onReorder, dragging }: { track: Y.Map<any>; onReor
           className={`tbtn mute ${track.get('mute') ? 'on' : ''}`}
           data-info="Mute track"
           onClick={e => { e.stopPropagation(); setTrackMix(trackId, { mute: !track.get('mute') }) }}
-        >M</button>
+          onContextMenu={learnContext(`mute|${trackId}`, `${track.get('name')} · mute`)}
+        >M<CtlBadge id={`mute|${trackId}`} label="" /></button>
         <button
           className={`tbtn solo ${track.get('solo') ? 'on' : ''}`}
           data-info="Solo track"
           onClick={e => { e.stopPropagation(); setTrackMix(trackId, { solo: !track.get('solo') }) }}
-        >S</button>
+          onContextMenu={learnContext(`solo|${trackId}`, `${track.get('name')} · solo`)}
+        >S<CtlBadge id={`solo|${trackId}`} label="" /></button>
       </div>
       <div className="track-mix" onClick={e => e.stopPropagation()}>
-        <Fader value={track.get('gain') ?? 0} onChange={v => setTrackMix(trackId, { gain: v })} height={64} />
+        <Fader value={track.get('gain') ?? 0} onChange={v => setTrackMix(trackId, { gain: v })} height={64}
+          learn={{ id: `vol|${trackId}`, label: `${track.get('name')} · volume` }} />
         <MeterBar getDb={() => engine.meterDb(trackId)} height={64} />
-        <Knob spec={PAN_SPEC} value={track.get('pan') ?? 0} onChange={v => setTrackMix(trackId, { pan: v })} size={26} />
+        <Knob spec={PAN_SPEC} value={track.get('pan') ?? 0} onChange={v => setTrackMix(trackId, { pan: v })} size={26}
+          learn={{ id: `pan|${trackId}`, label: `${track.get('name')} · pan` }} />
       </div>
       {kind === 'audio' && <TrackInput trackId={trackId} />}
       {kind === 'bus' && (
@@ -335,7 +342,8 @@ function SceneCell({ scene, index }: { scene: Y.Map<any>; index: number }) {
         { label: 'Delete scene', fn: () => removeScene(sceneId), danger: true },
       ])}
     >
-      <button className="scene-play" onClick={() => engine.launchScene(sceneId)}><Icon name="play" size={11} /></button>
+      <button className="scene-play" onClick={() => engine.launchScene(sceneId)}
+        onContextMenu={learnContext(`scene|${sceneId}`, `Launch scene “${scene.get('name') || index + 1}”`)}><Icon name="play" size={11} /><CtlBadge id={`scene|${sceneId}`} label="" /></button>
       {renaming
         ? <InlineRename value={scene.get('name')} onDone={v => { setRenaming(false); if (v) renameScene(sceneId, v) }} />
         : <span className="scene-name" onDoubleClick={() => setRenaming(true)}>{scene.get('name')}</span>}
@@ -416,7 +424,8 @@ export function SessionView() {
                   <ClipSlot key={s.get('id')} track={t} sceneId={s.get('id')} />
                 ))}
               </div>
-              <button className="track-stop" data-info="Stop this track's clip" onClick={() => engine.stopClip(t.get('id'))}><Icon name="stopOutline" size={11} /></button>
+              <button className="track-stop" data-info="Stop this track's clip (right-click: MIDI learn)" onClick={() => engine.stopClip(t.get('id'))}
+                onContextMenu={learnContext(`stop|${t.get('id')}`, `${t.get('name')} · stop`)}><Icon name="stopOutline" size={11} /><CtlBadge id={`stop|${t.get('id')}`} label="" /></button>
             </>}
       </div>
     )
@@ -452,9 +461,11 @@ export function SessionView() {
             </div>
             <Analyzer />
             <div className="master-mix">
-              <Fader value={meta.get('masterGain') ?? 0} onChange={v => setMetaField('Master volume', 'masterGain', v)} height={58} />
+              <Fader value={meta.get('masterGain') ?? 0} onChange={v => setMetaField('Master volume', 'masterGain', v)} height={58}
+                learn={{ id: 'meta|masterGain', label: 'Master volume' }} />
               <MeterBar getDb={() => engine.masterDb()} height={58} />
-              <button className="stop-all" onClick={() => engine.stopAllClips()} data-info="Stop all clips (transport keeps rolling)"><Icon name="stopOutline" size={11} /> All</button>
+              <button className="stop-all" onClick={() => engine.stopAllClips()} data-info="Stop all clips (transport keeps rolling). Right-click: MIDI learn"
+                onContextMenu={learnContext('stopall', 'Stop all clips')}><Icon name="stopOutline" size={11} /> All<CtlBadge id="stopall" label="" /></button>
             </div>
           </div>
           <div className="slots">

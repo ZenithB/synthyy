@@ -47,6 +47,7 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
   useY(params)
   const [pad, setPad] = useState(0)
   const [mut, setMut] = useState(0.3)
+  const tname = trackById(trackId)?.get('name') ?? 'Track'
   const [busy, setBusy] = useState(false)
   const [slicing, setSlicing] = useState(false)
   const schema = instSchema('kitbash')
@@ -161,7 +162,8 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
           {padKnobs.map(k => {
             const key = `p${pad}_${k}`
             const sp = spec(key)
-            return <Knob key={key} spec={{ ...sp, label: k[0].toUpperCase() + k.slice(1) }} value={val(key)} onChange={v => setInstParam(trackId, key, v)} size={32} />
+            return <Knob key={key} spec={{ ...sp, label: k[0].toUpperCase() + k.slice(1) }} value={val(key)} onChange={v => setInstParam(trackId, key, v)} size={32}
+              learn={{ id: `inst|${trackId}|${key}`, label: `${tname} · Kitbash pad ${pad + 1} ${k}` }} />
           })}
         </div>
         {Array.from({ length: KB_LAYER_COUNT }, (_, j) => {
@@ -181,7 +183,8 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
                 {layerKnobs.map(k => {
                   const key = `p${pad}l${j}_${k}`
                   const sp = spec(key)
-                  return <Knob key={key} spec={{ ...sp, label: k[0].toUpperCase() + k.slice(1) }} value={val(key)} onChange={v => setInstParam(trackId, key, v)} size={26} disabled={!l} disabledInfo="Drop a sample on this layer first" />
+                  return <Knob key={key} spec={{ ...sp, label: k[0].toUpperCase() + k.slice(1) }} value={val(key)} onChange={v => setInstParam(trackId, key, v)} size={26} disabled={!l} disabledInfo="Drop a sample on this layer first"
+                    learn={{ id: `inst|${trackId}|${key}`, label: `${tname} · Kitbash pad ${pad + 1} layer ${j + 1} ${k}` }} />
                 })}
               </div>
             </div>
@@ -205,7 +208,7 @@ export function KitbashPanel({ trackId, inst }: { trackId: string; inst: Y.Map<a
           <Icon name="steps" size={11} /> {slicing ? 'Slicing…' : 'Drop a loop to slice'}
         </span>
         <span className="kb-sep" />
-        <Knob spec={MUTATE_SPEC} value={mut} onChange={setMut} size={26} />
+        <Knob spec={MUTATE_SPEC} value={mut} onChange={setMut} size={26} learn={{ id: 'live|kb-mutate', label: 'Kitbash mutate amount (while shown)' }} />
         <button className="bbtn" onClick={() => mutate(null)} data-info="Randomly vary tune, tone, drive, decay, level and start across the kit by Amount (undo with Ctrl/Cmd+Z)">
           <Icon name="dice" size={11} /> Mutate
         </button>

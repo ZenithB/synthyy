@@ -950,3 +950,7 @@ button.status-pill.midi-btn { cursor: pointer; }
 .fx-menu { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; color: var(--dim); }
 .fx-menu .device-select { max-width: 104px; }
 .fx-menu-label { text-transform: none; }
+.power, .tbtn, .slot-play, .scene-play, .track-stop, .stop-all, .transport-btn, .fader, .hfader, .ctl-wrap { position: relative; }
+.ctl-wrap { display: inline-flex; }
+.power .midi-badge, .tbtn .midi-badge, .slot-play .midi-badge, .scene-play .midi-badge, .track-stop .midi-badge, .transport-btn .midi-badge { top: -5px; right: -6px; }
+.knob .midi-badge { top: -2px; right: 0; }

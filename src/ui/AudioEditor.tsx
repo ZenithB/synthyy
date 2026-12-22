@@ -236,7 +236,7 @@ export function AudioEditor() {
           <canvas ref={canvasRef} onPointerDown={onPointerDown} />
         </div>
         <div className="audio-knobs">
-          <Knob spec={GAIN_SPEC} value={clipMap.get('gainDb') ?? 0} onChange={v => setAudioField(selClip, 'gainDb', v)} size={40} />
+          <Knob spec={GAIN_SPEC} value={clipMap.get('gainDb') ?? 0} onChange={v => setAudioField(selClip, 'gainDb', v)} size={40} learn={{ id: 'live|aclip-gain', label: 'Selected audio clip gain' }} />
           <div className="audio-pitch" data-info="Transpose ±48 semitones. Use Fine for cents.">
             <span className="audio-pitch-label">Pitch</span>
             <div className="audio-pitch-row">
@@ -253,7 +253,7 @@ export function AudioEditor() {
                 onChange={v => setAudioField(selClip, 'cents', v)} />
             </div>
           </div>
-          <Knob spec={{ ...XFADE_SPEC, label: loop ? 'Xfade' : 'Xfade (loop)' }} value={clipMap.get('xfade') ?? 0} onChange={v => setAudioField(selClip, 'xfade', v)} size={40} />
+          <Knob spec={{ ...XFADE_SPEC, label: loop ? 'Xfade' : 'Xfade (loop)' }} value={clipMap.get('xfade') ?? 0} onChange={v => setAudioField(selClip, 'xfade', v)} size={40} learn={{ id: 'live|aclip-xfade', label: 'Selected audio clip crossfade' }} />
         </div>
       </div>
     </div>

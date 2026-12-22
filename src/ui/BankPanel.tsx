@@ -268,10 +268,10 @@ function Editor({ bank, slot }: { bank: Bank; slot: number }) {
       <canvas ref={ref} className="bank-wave" onPointerDown={onPointerDown}
         data-info="Drag to set the start and end (the nearer handle moves). Release to hear it." />
       <div className="bank-ed-knobs">
-        <Knob spec={GAIN_SPEC} value={edit.gainDb} onChange={v => change({ gainDb: v }, false)} size={34} />
-        <Knob spec={PITCH_SPEC} value={edit.pitch} onChange={v => change({ pitch: Math.round(v) }, false)} size={34} />
-        <Knob spec={FADE_IN_SPEC} value={edit.fadeIn} onChange={v => change({ fadeIn: v }, false)} size={34} />
-        <Knob spec={FADE_OUT_SPEC} value={edit.fadeOut} onChange={v => change({ fadeOut: v }, false)} size={34} />
+        <Knob spec={GAIN_SPEC} value={edit.gainDb} onChange={v => change({ gainDb: v }, false)} size={34} learn={{ id: 'live|bank-gain', label: 'Bank editor gain (while shown)' }} />
+        <Knob spec={PITCH_SPEC} value={edit.pitch} onChange={v => change({ pitch: Math.round(v) }, false)} size={34} learn={{ id: 'live|bank-pitch', label: 'Bank editor pitch (while shown)' }} />
+        <Knob spec={FADE_IN_SPEC} value={edit.fadeIn} onChange={v => change({ fadeIn: v }, false)} size={34} learn={{ id: 'live|bank-fadein', label: 'Bank editor fade in (while shown)' }} />
+        <Knob spec={FADE_OUT_SPEC} value={edit.fadeOut} onChange={v => change({ fadeOut: v }, false)} size={34} learn={{ id: 'live|bank-fadeout', label: 'Bank editor fade out (while shown)' }} />
       </div>
       <div className="bank-ed-btns">
         <button className={`bbtn ${edit.normalize ? 'on' : ''}`} onClick={() => change({ normalize: !edit.normalize })} data-info="Raise the peak to −1 dBFS">Normalise</button>

@@ -7,7 +7,7 @@ import { undoMgr } from '../state/undo'
 import { engine } from '../audio/engine'
 import { setUI, ui, useUI } from '../state/store'
 import { useY, useRaf } from './hooks'
-import { NumberDrag, Knob, openMenu } from './widgets'
+import { NumberDrag, Knob, openMenu, learnContext, CtlBadge } from './widgets'
 import { Icon } from './icons'
 import { NOTE_NAMES, SCALES } from '../theory'
 import { ExportDialog } from './ExportDialog'
@@ -28,9 +28,11 @@ function PlayButton() {
     if (ref.current) ref.current.classList.toggle('playing', engine.playing)
   })
   return (
-    <button ref={ref} className="transport-btn play" data-info="Play / Stop (Space)" onClick={() => engine.togglePlay()}>
+    <button ref={ref} className="transport-btn play" data-info="Play / Stop (Space). Right-click: MIDI learn" onClick={() => engine.togglePlay()}
+      onContextMenu={learnContext('play', 'Play / Stop')}>
       <span className="ico-play"><Icon name="play" /></span>
       <span className="ico-stop"><Icon name="stop" /></span>
+      <CtlBadge id="play" label="" />
     </button>
   )
 }
@@ -133,17 +135,21 @@ export function Topbar() {
           className={`transport-btn rec ${recording ? 'on' : ''}`}
           data-info="Record: notes you play go into the armed track's playing clip"
           onClick={() => setUI({ recording: !recording })}
-        ><Icon name="rec" /></button>
+          onContextMenu={learnContext('rec', 'Record')}
+        ><Icon name="rec" /><CtlBadge id="rec" label="" /></button>
         <button className="transport-btn" data-info="Capture the last 30s you played into a clip — even though you weren't recording"
           onClick={() => captureToClip()}><Icon name="capture" /></button>
         <button className={`transport-btn ${metronome ? 'on' : ''}`} data-info="Metronome (M)"
-          onClick={() => setUI({ metronome: !metronome })}><Icon name="metro" /></button>
+          onClick={() => setUI({ metronome: !metronome })} onContextMenu={learnContext('metro', 'Metronome')}><Icon name="metro" /><CtlBadge id="metro" label="" /></button>
         <Position />
       </div>
 
       <div className="tgroup">
         <label className="tlabel" data-info="Tempo — drag the number or tap">BPM</label>
-        <NumberDrag value={meta.get('bpm') ?? 120} min={40} max={240} step={1} onChange={setBpm} info="Tempo: drag vertically, double-click to type" />
+        <span className="ctl-wrap" onContextMenu={learnContext('meta|bpm', 'Tempo', [], { min: 40, max: 240, def: 120, int: true })}>
+          <NumberDrag value={meta.get('bpm') ?? 120} min={40} max={240} step={1} onChange={setBpm} info="Tempo: drag vertically, double-click to type. Right-click: MIDI learn" />
+          <CtlBadge id="meta|bpm" label="" />
+        </span>
         <button className="tbtn" onClick={tap} data-info="Tap tempo — tap 3+ times">TAP</button>
         <MeterControl />
         <div
@@ -153,9 +159,9 @@ export function Topbar() {
             openMenu(e, SWING_SUBS.map(s => ({ label: `${cur === s.val ? '✓ ' : '   '}Swing on ${s.label}`, fn: () => setSwingSubdivision(s.val) })))
           }}
         >
-          <Knob spec={SWING_SPEC} value={meta.get('swing') ?? 0} onChange={setSwing} size={26} />
+          <Knob spec={SWING_SPEC} value={meta.get('swing') ?? 0} onChange={setSwing} size={26} learn={{ id: 'meta|swing', label: 'Swing' }} />
         </div>
-        <Knob spec={HUMAN_SPEC} value={meta.get('humanize') ?? 0} onChange={setHumanize} size={26} />
+        <Knob spec={HUMAN_SPEC} value={meta.get('humanize') ?? 0} onChange={setHumanize} size={26} learn={{ id: 'meta|humanize', label: 'Humanize' }} />
       </div>
 
       <div className="tgroup">
