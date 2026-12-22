@@ -63,6 +63,9 @@ export type GrabWindow = {
   bpm: number
 }
 
+/** How a preview treats the ones already playing (see previewPcm). */
+export type PreviewMode = 'exclusive' | 'poly' | 'restart'
+
 export interface EngineApi {
   // ---- lifecycle / state ----
   readonly started: boolean
@@ -110,8 +113,11 @@ export interface EngineApi {
   // ---- Grab (retroactive capture) + raw previews ----
   /** The last seconds of a track/bus output, or 'master' (post-limiter). */
   grabTap(target: string): Promise<GrabWindow | null>
-  /** Play raw PCM straight to the output (bank slot / editor previews). */
-  previewPcm(channels: Float32Array[], sampleRate: number): void
+  /** Play raw PCM straight to the output (bank slot / editor previews).
+   *  'exclusive' (default) stops every other preview — a mouse audition;
+   *  'poly' layers with them (MIDI pads); 'restart' layers but cuts the
+   *  voice started with the same `key` (the same pad hit again). */
+  previewPcm(channels: Float32Array[], sampleRate: number, mode?: PreviewMode, key?: number): void
   stopPreviewPcm(): void
 
   // ---- meters / analysis (polled at rAF rate by the UI) ----

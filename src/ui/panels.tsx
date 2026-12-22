@@ -108,6 +108,7 @@ function buildCommands(): Cmd[] {
     { title: 'Share / invite friends', run: () => setUI({ shareOpen: true }) },
     { title: 'Open chat', run: () => setUI({ chatOpen: true, chatUnread: 0 }) },
     { title: 'Open the Bank (grabbed samples)', run: () => setUI({ bankOpen: true }) },
+    { title: 'MIDI settings (polyphony, velocity, mappings)', run: () => setUI({ midiSettingsOpen: true }) },
     { title: 'Grab the selected track → Bank', hint: 'N', run: () => void grab(ui.selTrackId || 'master') },
     { title: 'Grab the master → Bank', hint: 'Shift+N', run: () => void grab('master') },
     { title: 'Undo history panel', run: () => setUI({ historyOpen: true }) },
@@ -361,7 +362,7 @@ export function StatusBar() {
         {recording && <span className="status-pill rec"><i className="dot rec" />REC</span>}
         <span className="status-pill" data-info="Computer-keyboard octave (Z/X) and velocity (C/V)">Oct {octave} · Vel {Math.round(velo * 100)}</span>
         {midi === 'available' && <button className="status-pill midi-btn" onClick={() => enableMidi()} data-info="Connect a MIDI controller (asks the browser for permission)">Enable MIDI</button>}
-        {midi === 'on' && <span className="status-pill ok" data-info="MIDI controller input is active">MIDI ✓</span>}
+        {midi === 'on' && <button className="status-pill ok midi-btn" onClick={() => setUI({ midiSettingsOpen: true })} data-info="MIDI controller input is active — click for MIDI settings (polyphony, velocity, mappings)">MIDI ✓</button>}
         {audioError
           ? <span className="status-pill warn" data-info="The audio engine failed to start — see the banner at the top">⚠ audio failed</span>
           : audioReady

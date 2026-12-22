@@ -933,3 +933,17 @@ body.drag-audio::after {
 .midi-badge { position: absolute; top: 2px; right: 3px; font-size: 8px; line-height: 1; padding: 2px 3px; border-radius: 3px; background: color-mix(in srgb, var(--accent2) 30%, var(--bg1)); color: var(--text); pointer-events: none; z-index: 2; }
 .midi-badge.learning { background: var(--accent); color: var(--on-accent); animation: midi-learn-pulse 0.8s ease-in-out infinite alternate; }
 @keyframes midi-learn-pulse { from { opacity: 0.45 } to { opacity: 1 } }
+.midi-settings { display: flex; flex-direction: column; gap: 8px; }
+.midi-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.midi-row-label { font-weight: 700; font-size: 12px; }
+.midi-row .bbtn { width: auto; margin: 0; }
+.midi-note { color: var(--dim); font-size: 11px; line-height: 1.45; margin-top: -3px; }
+.seg.disabled { opacity: 0.45; }
+.midi-maps-head { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-weight: 700; font-size: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.midi-maps-head .bbtn { width: auto; margin: 0; padding: 4px 9px; }
+.midi-maps { display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow-y: auto; }
+.midi-map { display: grid; grid-template-columns: 110px 14px 1fr auto; align-items: center; gap: 6px; font-size: 12px; padding: 3px 4px; border-radius: 5px; background: var(--bg2); }
+.midi-map-src { font-variant-numeric: tabular-nums; }
+.midi-map-arrow { color: var(--dim); }
+.midi-map-dst { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.status-pill.midi-btn { cursor: pointer; }

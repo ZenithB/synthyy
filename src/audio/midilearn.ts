@@ -74,10 +74,47 @@ export function clearMapping(t: LearnTarget) {
   save()
 }
 
+// ---------------- MIDI settings ----------------
+// How MIDI-triggered Bank slots play (pads use their device's own voices:
+// Kitbash is polyphonic, 32 voices).
+export type MidiSettings = {
+  /** true: slots layer (up to 16 voices); false: one at a time */
+  poly: boolean
+  /** the same slot hit again: let the earlier hit ring on, or restart it */
+  retrigger: 'overlap' | 'restart'
+  /** velocity sets the level (off = always full level) */
+  velocity: boolean
+}
+const SET_KEY = 'sf-midi-settings-v1'
+const DEFAULTS: MidiSettings = { poly: true, retrigger: 'overlap', velocity: true }
+let settings: MidiSettings = (() => {
+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SET_KEY) || '{}') } } catch { return { ...DEFAULTS } }
+})()
+export const midiSettings = () => settings
+export function setMidiSettings(patch: Partial<MidiSettings>) {
+  settings = { ...settings, ...patch }
+  try { localStorage.setItem(SET_KEY, JSON.stringify(settings)) } catch { /* session only */ }
+  emit()
+}
+
+/** Every mapping, for the settings list. */
+export function listMappings(): { key: MidiKey; label: string; target: LearnTarget }[] {
+  return [...map].map(([key, target]) => ({ key, label: describe(key), target }))
+}
+export function removeMappingKey(key: MidiKey) { map.delete(key); save() }
+export function clearAllMappings() { map.clear(); save() }
+
+/** Stable small number per Bank slot (the preview lane's restart key). */
+function slotKey(bankId: string, slot: number) {
+  let h = 2166136261
+  for (const c of `${bankId}:${slot}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619)
+  return h >>> 0
+}
+
 async function play(t: LearnTarget, vel: number) {
   if (t.kind === 'pad') {
     if (!trackById(t.trackId)) return
-    engine.previewOn(t.trackId, t.pad, vel)
+    engine.previewOn(t.trackId, t.pad, settings.velocity ? vel : 1)
     return
   }
   const b = bankById(t.bankId)
@@ -85,8 +122,10 @@ async function play(t: LearnTarget, vel: number) {
   if (!s) return
   const pcm = await samplePcm(s.id)
   if (pcm) {
-    if (vel < 0.999) pcm.channels = pcm.channels.map(c => c.map(x => x * vel))
-    engine.previewPcm(pcm.channels, pcm.sampleRate)
+    const g = settings.velocity ? vel : 1
+    if (g < 0.999) pcm.channels = pcm.channels.map(c => c.map(x => x * g))
+    const mode = !settings.poly ? 'exclusive' : settings.retrigger === 'restart' ? 'restart' : 'poly'
+    engine.previewPcm(pcm.channels, pcm.sampleRate, mode, slotKey(t.bankId, t.slot))
   }
 }
 

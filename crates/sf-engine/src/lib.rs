@@ -29,7 +29,7 @@ pub mod scheduler;
 pub mod transport;
 
 pub use command::{Cmd, CmdAddr, CommandResolver};
-pub use engine::{safety_limit, Engine, EngineControl, PreviewClip, PREVIEW_GAIN};
+pub use engine::{safety_limit, Engine, EngineControl, PreviewClip, PreviewMode, PREVIEW_GAIN, PREVIEW_VOICES};
 pub use grab::{GrabRegistry, GrabRing, GrabWindow, GRAB_MASTER, GRAB_SECONDS};
 pub use graph::{build_graph, DuckRoute, DuckTarget, EngineGraph, SampleBank};
 pub use meters::{EngineSnapshot, MeterBank, TrackMeter};

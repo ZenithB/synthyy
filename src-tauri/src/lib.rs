@@ -711,10 +711,14 @@ async fn preview_pcm_raw(eng: State<'_, EngineState>, request: tauri::ipc::Reque
     let half = body.len() / channels;
     let l = f32le(&body[..half]);
     let r = if channels == 2 { f32le(&body[half..]) } else { Vec::new() };
+    // optional: x-sf-mode exclusive (default) / poly / restart, x-sf-key
+    // (the pad or slot that started it, for restart)
+    let mode = header(&request, "x-sf-mode").map(|m| sf_engine::PreviewMode::parse(&m)).unwrap_or(sf_engine::PreviewMode::Exclusive);
+    let key: u32 = header(&request, "x-sf-key").ok().and_then(|k| k.parse().ok()).unwrap_or(0);
     let mut e = eng.0.lock().map_err(|_| "engine state poisoned")?;
     if let Some(ctl) = e.ctl.as_mut() {
         let sr = ctl.sample_rate();
-        ctl.play_preview(sf_engine::PreviewClip::new(l, r, sample_rate as f32, sr));
+        ctl.play_preview(sf_engine::PreviewClip::with_mode(l, r, sample_rate as f32, sr, mode, key));
     }
     Ok(())
 }

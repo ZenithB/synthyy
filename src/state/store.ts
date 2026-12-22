@@ -36,6 +36,7 @@ export type UIState = {
   shareOpen: boolean
   helpOpen: boolean
   audioSettingsOpen: boolean
+  midiSettingsOpen: boolean
   perfMonitorOpen: boolean
   feedbackPrompt: { msg: string; apply: () => void } | null
   userName: string
@@ -88,6 +89,7 @@ export const ui: UIState = {
   shareOpen: false,
   helpOpen: false,
   audioSettingsOpen: false,
+  midiSettingsOpen: false,
   perfMonitorOpen: false,
   feedbackPrompt: null,
   userName: savedName || randomName(),

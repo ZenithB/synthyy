@@ -112,3 +112,40 @@ fn a_loud_preview_over_a_loud_song_never_clips() {
     assert_eq!(sf_engine::safety_limit(0.5), 0.5, "transparent below the knee");
     assert!(sf_engine::safety_limit(10.0) < 0.99 + 1e-6);
 }
+
+#[test]
+fn preview_modes_layer_restart_and_stop() {
+    use sf_engine::{Engine, PreviewMode, PREVIEW_GAIN, PREVIEW_VOICES};
+    let sr = 48_000.0f32;
+    let bank = sf_engine::SampleBank::new();
+    let mut p = with_defaults(&fixture().project);
+    p.tracks.clear();
+    let mut eng = Engine::new(sr);
+    eng.load_project_with_bank(&p, &bank);
+    let (mut l, mut r) = (vec![0.0f32; 64], vec![0.0f32; 64]);
+    let dc = |v: f32| vec![v; 48_000];
+    let clip = |v: f32, mode, key| PreviewClip::with_mode(dc(v), dc(v), sr, sr, mode, key);
+    let mut run = |eng: &mut Engine| { eng.process(&mut l, &mut r); l[32] };
+
+    // Poly: two pads layer
+    eng.play_preview(clip(0.2, PreviewMode::Poly, 1));
+    eng.play_preview(clip(0.1, PreviewMode::Poly, 2));
+    assert!((run(&mut eng) - 0.3 * PREVIEW_GAIN).abs() < 1e-6);
+    // Restart: hitting pad 1 again cuts only pad 1's previous voice
+    eng.play_preview(clip(0.2, PreviewMode::Restart, 1));
+    assert!((run(&mut eng) - 0.3 * PREVIEW_GAIN).abs() < 1e-6, "pad 2 keeps ringing, pad 1 restarted once");
+    // Poly on the same key overlaps instead
+    eng.play_preview(clip(0.2, PreviewMode::Poly, 1));
+    assert!((run(&mut eng) - 0.5 * PREVIEW_GAIN).abs() < 1e-6);
+    // Exclusive (a mouse audition) replaces everything
+    eng.play_preview(clip(0.05, PreviewMode::Exclusive, 0));
+    assert!((run(&mut eng) - 0.05 * PREVIEW_GAIN).abs() < 1e-6);
+    // an empty exclusive clip stops all
+    eng.play_preview(PreviewClip::new(vec![], vec![], sr, sr));
+    assert!(run(&mut eng).abs() < 1e-9);
+    // more voices than PREVIEW_VOICES: the oldest are stolen, the sum is capped
+    for k in 0..(PREVIEW_VOICES as u32 + 4) {
+        eng.play_preview(clip(0.01, PreviewMode::Poly, k));
+    }
+    assert!((run(&mut eng) - 0.01 * PREVIEW_VOICES as f32 * PREVIEW_GAIN).abs() < 1e-5);
+}

@@ -65,6 +65,8 @@ function f32Body(l: Float32Array, r: Float32Array | null): Uint8Array {
   return out
 }
 
+import type { PreviewMode } from './engine-api'
+
 export type NativeGrab = {
   sample_rate: number
   frames: number
@@ -89,9 +91,12 @@ export const nativeIo = {
   /** Grab on the open input stream (interface / mic / Windows loopback). */
   grabInput: () => invoke<NativeGrab | null>('grab_input'),
   /** Play raw PCM after the master chain (previews); empty = stop. */
-  preview: (sampleRate: number, l: Float32Array, r: Float32Array | null) =>
+  preview: (sampleRate: number, l: Float32Array, r: Float32Array | null, mode: PreviewMode = 'exclusive', key = 0) =>
     invoke<void>('preview_pcm_raw', f32Body(l, r), {
-      headers: { 'x-sf-rate': String(Math.round(sampleRate)), 'x-sf-channels': r ? '2' : '1' },
+      headers: {
+        'x-sf-rate': String(Math.round(sampleRate)), 'x-sf-channels': r ? '2' : '1',
+        'x-sf-mode': mode, 'x-sf-key': String(key >>> 0),
+      },
     }),
   /** Save bytes to the user's Downloads folder; resolves to the saved path
    *  (a counter is appended if the name is taken). */

@@ -60,13 +60,47 @@ pub struct PreviewClip {
     /// Source frames advanced per output frame (source rate / engine rate).
     step: f64,
     pos: f64,
+    mode: PreviewMode,
+    /// Identifies the pad/slot that started it (Restart mode cuts its own).
+    key: u32,
+    /// Start order, for stealing the oldest voice.
+    stamp: u64,
+}
+
+/// How a new preview treats the ones already playing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewMode {
+    /// Stop everything, play this one (mouse auditions). An empty clip in
+    /// this mode is "stop all previews".
+    Exclusive,
+    /// Add a voice; everything else keeps ringing (MIDI pads, polyphonic).
+    Poly,
+    /// Add a voice; only a voice with the same `key` (the same pad hit
+    /// again) is cut. Other pads keep ringing.
+    Restart,
+}
+
+impl PreviewMode {
+    /// IPC spelling: "exclusive" (default) / "poly" / "restart".
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "poly" => Self::Poly,
+            "restart" => Self::Restart,
+            _ => Self::Exclusive,
+        }
+    }
 }
 
 impl PreviewClip {
     /// `l`/`r` at `src_rate`; an empty clip stops the current preview.
     pub fn new(l: Vec<f32>, r: Vec<f32>, src_rate: f32, engine_rate: f32) -> Self {
+        Self::with_mode(l, r, src_rate, engine_rate, PreviewMode::Exclusive, 0)
+    }
+
+    /// A preview that layers with others per `mode` (see [`PreviewMode`]).
+    pub fn with_mode(l: Vec<f32>, r: Vec<f32>, src_rate: f32, engine_rate: f32, mode: PreviewMode, key: u32) -> Self {
         let r = if r.len() == l.len() { r } else { l.clone() };
-        Self { l, r, step: (src_rate.max(1.0) / engine_rate.max(1.0)) as f64, pos: 0.0 }
+        Self { l, r, step: (src_rate.max(1.0) / engine_rate.max(1.0)) as f64, pos: 0.0, mode, key, stamp: 0 }
     }
 
     /// Mix into out (linear interpolation); false once finished.
@@ -86,7 +120,10 @@ impl PreviewClip {
     }
 }
 
-const PREVIEW_CAPACITY: usize = 4;
+const PREVIEW_CAPACITY: usize = 32;
+/// Simultaneous preview voices (MIDI-triggered Bank slots layer up to this;
+/// the oldest is stolen beyond it).
+pub const PREVIEW_VOICES: usize = 16;
 /// Previews play 6 dB down: library samples and grabs are normalised to
 /// −1 dBFS, and they land on top of whatever the song is playing.
 pub const PREVIEW_GAIN: f32 = 0.5;
@@ -146,8 +183,10 @@ pub struct Engine {
     grabs: Arc<GrabRegistry>,
     preview_tx: Producer<Owned<PreviewClip>>,
     preview_rx: Consumer<Owned<PreviewClip>>,
-    /// Dropping an `Owned` only queues it for the collector — RT-safe.
-    preview: Option<Owned<PreviewClip>>,
+    /// Preview voices. Dropping an `Owned` only queues it for the collector —
+    /// RT-safe.
+    previews: [Option<Owned<PreviewClip>>; PREVIEW_VOICES],
+    preview_stamp: u64,
 }
 
 impl Engine {
@@ -183,7 +222,8 @@ impl Engine {
             grabs: Arc::new(GrabRegistry::new(sample_rate)),
             preview_tx,
             preview_rx,
-            preview: None,
+            previews: std::array::from_fn(|_| None),
+            preview_stamp: 0,
         }
     }
 
@@ -194,15 +234,54 @@ impl Engine {
         self.collector.collect();
     }
 
-    /// Audio thread: adopt the newest preview and mix the current one.
+    /// Audio thread: adopt new previews (per their mode) and mix every
+    /// playing voice. Replaced/stolen/finished clips go to the collector.
     fn mix_preview(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
-        while let Ok(p) = self.preview_rx.pop() {
-            self.preview = Some(p); // the replaced clip goes to the collector
-        }
-        if let Some(p) = self.preview.as_mut() {
-            if !p.mix(out_l, out_r) {
-                self.preview = None;
+        while let Ok(mut p) = self.preview_rx.pop() {
+            match p.mode {
+                PreviewMode::Exclusive => {
+                    for v in self.previews.iter_mut() {
+                        *v = None;
+                    }
+                }
+                PreviewMode::Restart => {
+                    let key = p.key;
+                    for v in self.previews.iter_mut() {
+                        if v.as_ref().is_some_and(|c| c.key == key) {
+                            *v = None;
+                        }
+                    }
+                }
+                PreviewMode::Poly => {}
             }
+            if p.l.is_empty() {
+                continue; // a stop request
+            }
+            self.preview_stamp += 1;
+            p.stamp = self.preview_stamp;
+            // a free voice, else steal the oldest
+            let slot = self.previews.iter().position(|v| v.is_none()).unwrap_or_else(|| {
+                let mut o = 0;
+                for (i, v) in self.previews.iter().enumerate() {
+                    let s = v.as_ref().map_or(0, |c| c.stamp);
+                    if s < self.previews[o].as_ref().map_or(0, |c| c.stamp) {
+                        o = i;
+                    }
+                }
+                o
+            });
+            self.previews[slot] = Some(p);
+        }
+        let mut any = false;
+        for v in self.previews.iter_mut() {
+            if let Some(c) = v.as_mut() {
+                any = true;
+                if !c.mix(out_l, out_r) {
+                    *v = None;
+                }
+            }
+        }
+        if any {
             for x in out_l.iter_mut().chain(out_r.iter_mut()) {
                 *x = safety_limit(*x);
             }

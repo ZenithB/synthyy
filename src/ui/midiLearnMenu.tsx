@@ -4,7 +4,7 @@
 import React, { useSyncExternalStore } from 'react'
 import { startLearn, clearMapping, mappingOf, isLearning, subscribeLearn, learnVersion, LearnTarget } from '../audio/midilearn'
 import { enableMidi } from '../audio/input'
-import { ui } from '../state/store'
+import { ui, setUI } from '../state/store'
 import { Icon } from './icons'
 
 export function useLearn() { useSyncExternalStore(subscribeLearn, learnVersion) }
@@ -21,6 +21,7 @@ export function learnMenuItems(t: LearnTarget, label: string) {
       },
     },
     ...(m ? [{ label: <><Icon name="close" size={11} /> Clear MIDI ({m})</>, fn: () => clearMapping(t) }] : []),
+    { label: <><Icon name="tools" size={11} /> MIDI settings…</>, fn: () => setUI({ midiSettingsOpen: true }) },
   ]
 }
 

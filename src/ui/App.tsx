@@ -9,6 +9,7 @@ import { PianoRoll } from './PianoRoll'
 import { AudioEditor } from './AudioEditor'
 import { DeviceRack } from './DeviceRack'
 import { BankPanel, grabHotkey } from './BankPanel'
+import { MidiSettings } from './MidiSettings'
 import { Toasts, UndoPanel, CommandPalette, ShareDialog, HelpModal, ChatPanel, Onboard, StatusBar, AudioErrorBanner, FeedbackModal } from './panels'
 import { Dialogs } from './dialogs'
 import { AudioSettings } from './AudioSettings'
@@ -227,6 +228,7 @@ export function App() {
       <ShareDialog />
       <HelpModal />
       <AudioSettings />
+      <MidiSettings />
       <PerfMonitor />
       <FeedbackModal />
       <Onboard />

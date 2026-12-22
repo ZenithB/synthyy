@@ -37,7 +37,7 @@ import { getAudioPrefs } from './prefs'
 import { getSampleBuffer, onSampleReady } from './samples'
 import { setUI, toast, ui } from '../state/store'
 import { nativeIo, nativeOutputPrefs, b64ToF32 } from './native'
-import type { EngineApi, EngineMode, PerfStats, GrabWindow } from './engine-api'
+import type { EngineApi, EngineMode, PerfStats, GrabWindow, PreviewMode } from './engine-api'
 
 type NativeSnapshot = {
   playing: boolean
@@ -772,9 +772,9 @@ class NativeEngine implements EngineApi {
       return null
     }
   }
-  previewPcm(channels: Float32Array[], sampleRate: number) {
+  previewPcm(channels: Float32Array[], sampleRate: number, mode: PreviewMode = 'exclusive', key = 0) {
     if (!this.started || !channels[0]?.length) return
-    void nativeIo.preview(sampleRate, channels[0], channels[1] ?? null).catch(() => {})
+    void nativeIo.preview(sampleRate, channels[0], channels[1] ?? null, mode, key).catch(() => {})
   }
   stopPreviewPcm() {
     if (!this.started) return
