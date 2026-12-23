@@ -76,7 +76,7 @@ export type TrackJSON = {
   fx: FxJSON[]
   gain: number; pan: number; mute: boolean; solo: boolean
   sendA?: number; sendB?: number
-  output?: string                       // routing target for buses: 'master' | busTrackId
+  output?: string                       // where the track plays: 'master' | 'post' (past the master chain) | busTrackId
   sends?: Record<string, number>        // busTrackId → send level (sends into user buses)
   // Drum Kit / Kitbash per-pad output (additive): pad index → 'master' |
   // 'post' (past the master chain, into the final limiter) | busTrackId.
@@ -839,9 +839,36 @@ export function setPadOut(trackId: string, pad: number, target: string) {
     else po.delete(String(pad))
   })
 }
-/** Route a bus's output: 'master' or another bus's id. */
+/** Route a track's or bus's output: 'master', 'post' (past the master effects
+ *  and volume, into the final limiter) or a bus id. */
 export function setTrackOutput(trackId: string, target: string) {
-  mutate('Bus output', () => trackById(trackId)?.set('output', target))
+  mutate('Track output', () => trackById(trackId)?.set('output', target))
+}
+/** The bus a track's output feeds, or undefined (master, post, deleted bus). */
+function outputBus(t: Y.Map<any>): Y.Map<any> | undefined {
+  const b = trackById((t.get('output') as string) || '')
+  return b && b !== t && b.get('kind') === 'bus' ? b : undefined
+}
+/** Tracks that stay audible while something is soloed (null = no solo): the
+ *  soloed ones, the buses their output passes through (else they'd be silent),
+ *  and whatever feeds a soloed bus through its output. sf-engine
+ *  `solo_audible` mirrors this. */
+export function soloAudible(): Set<string> | null {
+  const list = tracks.toArray()
+  const soloed = list.filter(t => t.get('solo'))
+  if (!soloed.length) return null
+  const keep = new Set<string>(soloed.map(t => t.get('id')))
+  const down = (t: Y.Map<any> | undefined) => {
+    for (let b = t, i = 0; b && i < 64; b = outputBus(b), i++) keep.add(b.get('id'))
+  }
+  for (const t of soloed) {
+    down(t)
+    ;(t.get('padOut') as Y.Map<string> | undefined)?.forEach(to => { const b = trackById(to); if (b?.get('kind') === 'bus') down(b) })
+  }
+  for (const t of list) {
+    for (let b = outputBus(t), i = 0; b && i < 64; b = outputBus(b), i++) if (b.get('solo')) { keep.add(t.get('id')); break }
+  }
+  return keep
 }
 /**
  * Would audio leaving `fromBusId` ever reach `toBusId` along the current routing
@@ -1674,11 +1701,13 @@ export function loadProject(json: ProjectJSON, label = 'Load project') {
     // pass 2: build tracks, remapping bus output + sends keys through tidMap
     for (const t of json.tracks) {
       const tid = tidMap.get(idFor(t))!
-      const output = t.output && t.output !== 'master' ? (tidMap.get(t.output) ?? 'master') : (t.output ?? 'master')
+      const target = (to: string) => (to === 'master' || to === 'post' ? to : tidMap.get(to))
+      const output = target(t.output || 'master') ?? 'master'
+      const padOut = t.padOut && Object.fromEntries(Object.entries(t.padOut).flatMap(([k, v]) => { const to = target(v); return to ? [[k, to]] : [] }))
       const sends = t.sends
         ? Object.fromEntries(Object.entries(t.sends).flatMap(([k, v]) => { const nk = tidMap.get(k); return nk ? [[nk, v]] : [] }))
         : t.sends
-      tracks.push([yTrack({ ...t, id: tid, output, sends })])
+      tracks.push([yTrack({ ...t, id: tid, output, sends, padOut })])
     }
     // migration: ensure the built-in A/B send buses exist (projects predating them,
     // or imports lacking them) so each track's A/B sends always resolve to a bus.

@@ -117,3 +117,55 @@ fn drum_kit_pads_route_too() {
     assert!(base > 1e-3 && muted < 0.01 * base, "base {base}, muted {muted}");
     assert!(routed > 0.5 * base, "routed pads play with the track muted: {routed} vs {base}");
 }
+
+#[test]
+fn a_track_plays_into_its_chosen_output() {
+    let json = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/projects/inst-drum.json"),
+    )
+    .unwrap();
+    let fx: Fixture = serde_json::from_str(&json).unwrap();
+    let render = |p: &sf_project::project::ProjectJSON| {
+        let (l, r) = render_project_with_bank(p, &fx.scope, 48_000.0, &sf_engine::SampleBank::new()).unwrap();
+        rms(&l) + rms(&r)
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.03 * b;
+    let db = |x: f32| 10f32.powf(x / 20.0);
+    let mut p = fx.project.clone();
+    // quiet, so the limiter stays out of the comparison
+    p.tracks[0].gain = -12.0;
+    let base = render(&p);
+    assert!(base > 1e-4);
+
+    // a bus: its fader applies, and the track no longer reaches master itself
+    add_bus(&mut p, -12.0, false);
+    p.tracks[0].output = Some("bus1".into());
+    let v = render(&p);
+    assert!(near(v, base * db(-12.0)), "bus at −12 dB: {v} vs {base}");
+    p.tracks[1].mute = true;
+    assert!(render(&p) < 1e-7, "muted bus silences the track");
+    p.tracks[1].mute = false;
+
+    // solo the track: its bus must not be muted. Solo the bus: its feeder plays
+    p.tracks[0].solo = true;
+    assert!(near(render(&p), v), "soloed track is heard through its bus");
+    p.tracks[0].solo = false;
+    p.tracks[1].solo = true;
+    assert!(near(render(&p), v), "soloed bus keeps what feeds it");
+    p.tracks[0].output = Some("master".into());
+    assert!(render(&p) < 1e-7, "a track that doesn't feed the soloed bus is muted");
+    p.tracks[1].solo = false;
+
+    // post-master skips the master volume; master follows it
+    p.meta.master_gain = Some(-24.0);
+    assert!(near(render(&p), base * db(-24.0)), "→ master follows the master volume");
+    p.tracks[0].output = Some("post".into());
+    assert!(near(render(&p), base), "→ post skips it");
+    // a bus can go post-master too
+    p.tracks[0].output = Some("bus1".into());
+    p.tracks[1].output = Some("post".into());
+    assert!(near(render(&p), v), "bus → post skips it");
+    // an unknown bus falls back to master
+    p.tracks[0].output = Some("gone".into());
+    assert!(near(render(&p), base * db(-24.0)));
+}

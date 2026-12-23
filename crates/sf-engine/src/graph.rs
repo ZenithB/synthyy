@@ -72,6 +72,8 @@ pub(crate) const MAX_PADS: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BusOut {
     Master,
+    /// past the master chain, into the final limiter
+    Post,
     Bus(usize),
     /// Back edge routed through a short delay line (index into
     /// `EngineGraph::back_edges`) so the cycle REGENERATES instead of being
@@ -656,6 +658,42 @@ struct BuildFx {
     ducks: Vec<(String, usize, i32)>, // (src track id, fx slot, pitch)
 }
 
+/// Which tracks stay audible while something is soloed (None = no solo):
+/// the soloed ones, the buses their output (or a routed pad) passes through,
+/// and whatever feeds a soloed bus through its output. Mirrors doc.ts
+/// `soloAudible`.
+fn solo_audible(project: &ProjectJSON, idx_of: &impl Fn(&str) -> Option<usize>) -> Option<Vec<bool>> {
+    let ts = &project.tracks;
+    if !ts.iter().any(|t| t.solo) {
+        return None;
+    }
+    let bus = |id: &str, from: usize| idx_of(id).filter(|&j| j != from && ts[j].kind == TrackKind::Bus);
+    let next = |i: usize| ts[i].output.as_deref().and_then(|o| bus(o, i));
+    let mut keep = vec![false; ts.len()];
+    for (i, t) in ts.iter().enumerate() {
+        let mut starts = Vec::new();
+        if t.solo {
+            starts.push(i);
+            starts.extend(t.pad_out.iter().flatten().filter_map(|(_, to)| bus(to, i)));
+        }
+        for s in starts {
+            let mut at = Some(s);
+            for _ in 0..64 {
+                let Some(j) = at else { break };
+                keep[j] = true;
+                at = next(j);
+            }
+        }
+        let mut at = next(i);
+        for _ in 0..64 {
+            let Some(j) = at else { break };
+            keep[i] |= ts[j].solo;
+            at = next(j);
+        }
+    }
+    Some(keep)
+}
+
 /// Content hash for carry-over across rebuilds: a device's identity string
 /// plus the identity of every sample buffer it was given.
 fn sig_of(json: &str, samples: &[usize]) -> u64 {
@@ -816,7 +854,7 @@ pub fn build_graph_full(
         .position(|t| t.kind == TrackKind::Bus && t.send == Some(SendBus::B));
     let legacy_ab = send_a_bus.is_none() && send_b_bus.is_none();
 
-    let any_solo = project.tracks.iter().any(|t| t.solo);
+    let keep = solo_audible(project, &idx_of);
     let mut resolver = CommandResolver::new();
     let mut gr_counter = 0usize;
     let mut duck_raw: Vec<(String, DuckTarget, i32)> = Vec::new();
@@ -948,11 +986,15 @@ pub fn build_graph_full(
         }
 
         // bus output routing (rewireBuses), back edges cut
-        let bus_out = if !bus {
-            BusOut::Master
-        } else {
+        // (tracks render before every bus, so theirs are always forward)
+        let bus_out = {
             match t.output.as_deref() {
                 None | Some("master") => BusOut::Master,
+                Some("post") => BusOut::Post,
+                Some(out) if !bus => match idx_of(out).filter(|&v| is_bus(v)) {
+                    Some(v) => BusOut::Bus(v),
+                    None => BusOut::Master,
+                },
                 Some(out) => match idx_of(out).filter(|&v| is_bus(v) && v != ti) {
                     None => BusOut::Master,
                     Some(v) => {
@@ -1068,7 +1110,7 @@ pub fn build_graph_full(
             sched.arr = arr;
         }
 
-        let muted = t.mute || (any_solo && !t.solo);
+        let muted = t.mute || keep.as_ref().is_some_and(|k| !k[ti]);
         // per-pad outputs; a route to a missing bus leaves the pad on the track
         let mut pad_mask = 0u32;
         let mut pad_dest = [PadDest::Master; MAX_PADS];
@@ -1618,6 +1660,13 @@ impl EngineGraph {
             // distribute tmp (post-fader) — tmp immutable, targets mutable
             let route_master = match bus_out {
                 BusOut::Master => true,
+                BusOut::Post => {
+                    for k in 0..n {
+                        self.post_l[k] += self.tmp_l[k];
+                        self.post_r[k] += self.tmp_r[k];
+                    }
+                    false
+                }
                 BusOut::Delayed(e) => {
                     // cycle back edge: hand this block to the delay; the
                     // target bus picks it up a lap later

@@ -259,7 +259,8 @@ pub struct TrackJSON {
     pub send_a: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_num_opt")]
     pub send_b: Option<f64>,
-    /// Routing target for buses: `'master'` | busTrackId.
+    /// Where the track plays: `'master'` | `'post'` (past the master chain,
+    /// into the final limiter) | busTrackId.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
     /// busTrackId → send level (sends into user buses).

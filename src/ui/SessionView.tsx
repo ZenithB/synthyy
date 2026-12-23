@@ -22,7 +22,7 @@ import { TrackInput } from './TrackInput'
 import {
   selectClip, selectTrack, copyClipRef, pasteClipTo, hasClipboard,
   addSynthTrack, addDrumTrack, addAudio, addBus, addFeedbackChunkTracks, attemptSetOutput,
-  duplicateClipToNextScene, loadLoop, loadProgression, trackHeaderMenu, assignKitToTrack,
+  duplicateClipToNextScene, loadLoop, loadProgression, trackHeaderMenu, OutputBadge, assignKitToTrack,
   placeSampleInSlot,
 } from './actions'
 import { MIDI_LOOPS, INST_PRESETS, DRUM_KITS, PROGRESSIONS } from '../packs'
@@ -275,6 +275,7 @@ function TrackHeader({ track, onReorder, dragging }: { track: Y.Map<any>; onReor
         {renaming
           ? <InlineRename value={track.get('name')} onDone={v => { setRenaming(false); if (v) renameTrack(trackId, v) }} />
           : <span className="track-name" onDoubleClick={() => setRenaming(true)}>{track.get('name')}</span>}
+        {kind !== 'bus' && <OutputBadge trackId={trackId} />}
         {engine.isFrozen(trackId) && (
           <span style={{ marginLeft: 4, fontSize: 10, opacity: 0.85, cursor: 'default' }}
             data-info="Frozen — device processing is bounced to audio (right-click to unfreeze)">❄</span>
@@ -319,6 +320,7 @@ function TrackHeader({ track, onReorder, dragging }: { track: Y.Map<any>; onReor
           <select className="device-select" value={track.get('output') ?? 'master'}
             onChange={e => attemptSetOutput(trackId, e.target.value)}>
             <option value="master">Master</option>
+            <option value="post">Post-master</option>
             {busList().filter(b => b.get('id') !== trackId).map(b =>
               <option key={b.get('id')} value={b.get('id')}>{b.get('name')}</option>)}
           </select>

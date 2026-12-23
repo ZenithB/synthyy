@@ -20,7 +20,7 @@ import { engine } from '../audio/engine'
 import { setUI, ui, useUI, toast } from '../state/store'
 import { useY, useRaf, edgeScrollVelocity } from './hooks'
 import { openMenu, ColorRow, MenuItem, capturePointer, Knob, HFader, InlineRename, beginVDrag } from './widgets'
-import { selectClip, trackHeaderMenu, assignKitToTrack, addSampleToArr, copyArrSelection, hasArrClipboard, pasteArrClipboard, splitArrClipAt, addSynthTrack, addDrumTrack, addAudio, addBus } from './actions'
+import { selectClip, trackHeaderMenu, OutputBadge, assignKitToTrack, addSampleToArr, copyArrSelection, hasArrClipboard, pasteArrClipboard, splitArrClipAt, addSynthTrack, addDrumTrack, addAudio, addBus } from './actions'
 import { Icon } from './icons'
 import { TrackInput } from './TrackInput'
 import { peersList, subscribeAwareness, awarenessVersion } from '../state/net'
@@ -753,6 +753,7 @@ export function ArrangementView() {
                     {(!isMaster && renamingTid === tid)
                       ? <InlineRename value={r.name} onDone={v => { setRenamingTid(null); if (v) renameTrack(tid, v) }} />
                       : <span className="arr-head-name" onDoubleClick={e => { e.stopPropagation(); if (!isMaster) setRenamingTid(tid) }}>{r.name}</span>}
+                    {!isMaster && <OutputBadge trackId={tid} />}
                     {!isMaster && engine.isFrozen(tid) && (
                       <span style={{ fontSize: 10, opacity: 0.85 }}
                         data-info="Frozen — device processing is bounced to audio (right-click to unfreeze)">❄</span>

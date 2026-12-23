@@ -4,7 +4,7 @@
 import * as Y from 'yjs'
 import { ClipRef, CLIP_COLORS, BAR, clamp } from '../types'
 import {
-  addTrack, addScene, clipKey, clips, duplicateClipTo, getClipMap, clipToJSON,
+  addTrack, addScene, busList, clipKey, clips, duplicateClipTo, getClipMap, clipToJSON,
   jsonToClipMap, loadProject, mutate, scenes, setInstrument, loadVelcroPatch, trackById, ClipJSON, TrackJSON,
   addAudioTrack, createAudioClip, addBusTrack, addFeedbackChunk, tracks, busCanReach, setTrackOutput, setBusSend,
   setTrackColor, duplicateTrack, moveTrack, removeTrack, assignDrumKit, addArrClip, arr, id8,
@@ -26,6 +26,35 @@ import { confirmDialog } from './dialogs'
 // Shared track-header right-click menu, so Session and Arrangement headers offer
 // the same options. `onRename` lets each view drive its own inline editor;
 // `vertical` flips the reorder labels (Session = columns, Arrangement = rows).
+/** Where a track or bus plays, for menus and header badges. */
+export function outputName(trackId: string): string {
+  const out = (trackById(trackId)?.get('output') as string) || 'master'
+  if (out === 'post') return 'Post-master'
+  const b = out === 'master' ? undefined : trackById(out)
+  return b?.get('kind') === 'bus' ? b.get('name') : 'Master'   // a deleted bus falls back to master
+}
+/** The header menu's "Output" submenu: master, post-master or any bus. */
+function outputMenu(trackId: string): MenuItem {
+  const now = outputName(trackId)
+  const raw = (trackById(trackId)?.get('output') as string) || 'master'
+  const cur = now === 'Master' ? 'master' : raw
+  const item = (v: string, label: string) => ({ label: `${cur === v ? '✓ ' : '   '}${label}`, fn: () => attemptSetOutput(trackId, v) })
+  const buses = busList().filter(b => b.get('id') !== trackId)
+  return {
+    label: `Output: ${now}`,
+    items: [
+      item('master', 'Master'), item('post', 'Post-master (skips master effects and volume)'),
+      ...(buses.length ? ['sep' as const] : []),
+      ...buses.map(b => item(b.get('id'), b.get('name'))),
+    ],
+  }
+}
+/** Small header badge when a track doesn't play straight to master. */
+export function OutputBadge({ trackId }: { trackId: string }) {
+  const n = outputName(trackId)
+  return n === 'Master' ? null : <span className="out-badge" data-info={`Plays into ${n}. Right-click the header to change its output`}>→ {n === 'Post-master' ? 'Post' : n}</span>
+}
+
 export function trackHeaderMenu(trackId: string, onRename: () => void, vertical = false): MenuItem[] {
   const t = trackById(trackId)
   const locked = !!t?.get('locked')   // built-in A/B buses: no duplicate / delete
@@ -33,6 +62,7 @@ export function trackHeaderMenu(trackId: string, onRename: () => void, vertical 
     { label: 'Rename', fn: onRename },
     { custom: <ColorRow colors={CLIP_COLORS} onPick={i => setTrackColor(trackId, i)} /> },
   ]
+  if (t) items.push('sep', outputMenu(trackId))
   // Freeze: bounce the track's device processing (instrument + effects) to
   // audio and play that instead — pan/fader/sends stay live. Local to this
   // client; any edit to the baked material unfreezes automatically.
@@ -452,7 +482,7 @@ export function addBus(): string {
  */
 export function attemptSetOutput(trackId: string, target: string) {
   const name = trackById(trackId)?.get('name') ?? 'bus'
-  if (target !== 'master' && (target === trackId || busCanReach(target, trackId))) {
+  if (target !== 'master' && target !== 'post' && (target === trackId || busCanReach(target, trackId))) {
     const to = trackById(target)?.get('name') ?? 'that bus'
     setUI({ feedbackPrompt: { msg: `Routing “${name}” → “${to}” creates a feedback loop.`, apply: () => setTrackOutput(trackId, target) } })
   } else setTrackOutput(trackId, target)

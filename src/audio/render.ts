@@ -583,7 +583,9 @@ async function renderBuffer(
       if (t.mute && (target.kind === 'mix' || target.kind === 'busstem') && !routedPads) return
       // tracks feed master only on the mix and their own dry stem; on a return/bus
       // stem we want just the wet send, so they reach master only via the bus chain
-      const toMaster = target.kind === 'mix' || target.kind === 'track'
+      // (or, in the mix, when its output is a bus or post-master: wired below)
+      const elsewhere = t.kind !== 'bus' && (t.output === 'post' || project.tracks.some(x => x.kind === 'bus' && (x.id ?? x.name) === t.output))
+      const toMaster = target.kind === 'track' || (target.kind === 'mix' && !elsewhere)
       const ot = buildOffTrack(t, master, returnInputs, toMaster, legacyAB)
       if (t.mute && (target.kind === 'mix' || target.kind === 'busstem')) ot.vol.mute = true
       offTracks.push(ot)
@@ -622,15 +624,23 @@ async function renderBuffer(
       const buses = offTracks.filter(o => o.json.kind === 'bus')
       const busInputOf = (busId: string): Tone.ToneAudioNode | null =>
         buses.find(o => idOf(o) === busId)?.inst.out ?? null
-      // 1) bus outputs → master or another bus's input
+      // 1) track outputs set to a bus or post-master (a muted bus isn't built:
+      //    what feeds it is silent, as live), then bus outputs
+      offTracks.forEach(ot => {
+        const out = ot.json.output || 'master'
+        if (ot.json.kind === 'bus' || out === 'master') return
+        if (out === 'post') { if (target.kind === 'mix') Tone.connect(ot.vol, limiter); return }
+        const inp = busInputOf(out)
+        if (inp) Tone.connect(ot.vol, inp)
+      })
       buses.forEach(b => {
         const out = b.json.output || 'master'
-        let dest: Tone.ToneAudioNode = (out !== 'master' && busInputOf(out)) || master
+        let dest: Tone.ToneAudioNode = out === 'post' ? limiter : (out !== 'master' && busInputOf(out)) || master
         if (target.kind === 'busstem') {
           // capture only THIS bus: it goes to master regardless of its real output;
           // other buses stay off master (they reach it only via a bus→bus chain)
           if (idOf(b) === target.busId) dest = master
-          else if (dest === master) return
+          else if (dest === master || dest === limiter) return
         }
         Tone.connect(b.vol, dest)
       })

@@ -17,7 +17,7 @@ import {
   meta, tracks, clips, arr, clipKey, notesOf, addNote, updateNotes,
   createClip, trackById, returns, ensureReturns, midifxOf, envKeys, envPoints, followOf, scenes, sceneIndex,
   isAudioClip, masterFx, masterAuto, barTicks, beatTicks, timeSig,
-  hasRoutedPads,
+  hasRoutedPads, soloAudible,
 } from '../state/doc'
 import { vspec } from './velcro/params'
 import { makeInstrument, makeEffect, setRateBpm, fxNeutral, Inst, Fx, kitbashBuffers, loadVelcroModule } from './devices'
@@ -1327,17 +1327,16 @@ class Engine implements EngineApi {
   }
 
   /**
-   * (Re)connect every bus's output to its target and every track's per-bus send.
+   * (Re)connect every track's and bus's output to its target and every track's per-bus send.
    * Idempotent + cheap; run after graph builds and on any output/send change.
    * A delay-less Web-Audio cycle is dropped by the engine, so a user-confirmed
    * feedback route is harmless here.
    */
   private rewireBuses() {
-    // 1) bus outputs → master or another bus's input
+    // 1) outputs → master, past the master chain, or a bus's input
     this.built.forEach(rec => {
-      if (rec.kind !== 'bus') return
       const out = (trackById(rec.id)?.get('output') as string) || 'master'
-      const target = (out !== 'master' && this.busInputOf(out)) || this.master
+      const target = out === 'post' ? this.postMaster : (out !== 'master' && this.busInputOf(out)) || this.master
       if (rec.outNode !== target) {
         if (rec.outNode) { try { rec.vol.disconnect(rec.outNode) } catch { /* ok */ } }
         try { rec.vol.connect(target) } catch { /* ok */ }
@@ -1397,11 +1396,11 @@ class Engine implements EngineApi {
    *  fader just receives silence — so routing logic (rewireBuses) is unaffected. */
   private applyMuteSolo() {
     const list = this.allTracks()
-    const soloAny = list.some(t => t.get('solo'))
+    const keep = soloAudible()
     for (const t of list) {
       const rec = this.built.get(t.get('id'))
       if (!rec) continue
-      const muted = !!t.get('mute') || (soloAny && !t.get('solo'))
+      const muted = !!t.get('mute') || (!!keep && !keep.has(t.get('id')))
       // an idle bus (nothing routes into it) is cut exactly like a muted track
       const cut = muted || this.idleBusIds.has(rec.id)
       rec.vol.mute = muted
@@ -1719,7 +1718,7 @@ class Engine implements EngineApi {
           else if (key === 'solo') this.applyMuteSolo()
           else if (key === 'sendA') rec.sendA.gain.rampTo(t.get('sendA') ?? 0, 0.03)
           else if (key === 'sendB') rec.sendB.gain.rampTo(t.get('sendB') ?? 0, 0.03)
-          else if (key === 'output' || key === 'sends' || key === 'padOut') this.rewireBuses()
+          else if (key === 'output' || key === 'sends' || key === 'padOut') { this.rewireBuses(); this.applyMuteSolo() }
           else if (key === 'inst') structural.add(tid)
           else if (key === 'fx') fxDirty.add(tid)
           else if (key === 'midifx') this.refreshPart(rec)
@@ -1727,6 +1726,7 @@ class Engine implements EngineApi {
         })
       } else if (path[1] === 'sends' || path[1] === 'padOut') {
         this.rewireBuses()
+        if (path[1] === 'padOut') this.applyMuteSolo()
       } else if (path[1] === 'midifx') {
         this.refreshPart(rec)
       } else if (path[1] === 'inst') {
@@ -2719,6 +2719,10 @@ class Engine implements EngineApi {
         if (ab && (((t.get(send === 'B' ? 'sendB' : 'sendA') as number) ?? 0) > 0.0001)) { active.add(b.id); break }
         const sm = t.get('sends') as Y.Map<number> | undefined
         if (sm && (((sm.get(b.id) as number) ?? 0) > 0.0001)) { active.add(b.id); break }
+        // a track's own output, or one of its pads, plays into this bus
+        if (t.get('kind') !== 'bus' && t.get('output') === b.id) { active.add(b.id); break }
+        const po = t.get('padOut') as Y.Map<string> | undefined
+        if (po && [...po.values()].includes(b.id)) { active.add(b.id); break }
       }
     }
     // activity flows along bus→bus output routing (an active bus wakes its target)
