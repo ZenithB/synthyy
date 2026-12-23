@@ -17,11 +17,11 @@ import {
   meta, tracks, clips, arr, clipKey, notesOf, addNote, updateNotes,
   createClip, trackById, returns, ensureReturns, midifxOf, envKeys, envPoints, followOf, scenes, sceneIndex,
   isAudioClip, masterFx, masterAuto, barTicks, beatTicks, timeSig,
-  hasRoutedPads, soloAudible,
+  hasRoutedPads, soloAudible, hasForeignEnv, envToJSON, EnvJSON,
 } from '../state/doc'
 import { vspec } from './velcro/params'
 import { makeInstrument, makeEffect, setRateBpm, fxNeutral, Inst, Fx, kitbashBuffers, loadVelcroModule } from './devices'
-import { instSchema, fxSchema, lfoShapeValue, LFO_DIV_TICKS, LFO_PARAMS, mixSpec, midiFxSchema, valueFromSpec, ParamSpec } from './schema'
+import { instSchema, fxSchema, lfoShapeValue, LFO_DIV_TICKS, LFO_PARAMS, mixSpec, midiFxSchema, valueFromSpec, ParamSpec, NoteEnv } from './schema'
 import { getSampleBuffer, onSampleReady } from './samples'
 import { clipAudioBuffer, configureAudioPlayer, audioFieldsFromMap, audioRate } from './audioclip'
 import { applyMidiFx as applyMidiFxData } from './midifx'
@@ -163,6 +163,31 @@ class Engine implements EngineApi {
     if (!this.tracksCache) this.tracksCache = tracks.toArray()
     return this.tracksCache
   }
+  // ---- track envelopes: running state per envelope id; triggers by source track ----
+  private envRun = new Map<string, NoteEnv>()
+  private envVals = new Map<string, number>()
+  private envCfgCache = new Map<string, EnvJSON[]>()
+  private envTriggers = new Map<string, { run: NoteEnv; pitch: number }[]>()   // runs/values are keyed track|env: a duplicated track keeps its ids
+  private envCfgsOf(tid: string, t: Y.Map<any>): EnvJSON[] {
+    let c = this.envCfgCache.get(tid)
+    if (!c) { c = ((t.get('envs') as Y.Array<Y.Map<any>> | undefined)?.toArray() ?? []).map(envToJSON); this.envCfgCache.set(tid, c) }
+    return c
+  }
+  private rebuildEnvTriggers() {
+    this.envCfgCache.clear(); this.envTriggers.clear()
+    const seen = new Set<string>()
+    for (const t of this.allTracks()) for (const e of this.envCfgsOf(t.get('id'), t)) {
+      const id = `${t.get('id')}|${e.id}`, src = e.src || (t.get('id') as string)
+      seen.add(id)
+      let run = this.envRun.get(id)
+      if (!run) this.envRun.set(id, run = new NoteEnv())
+      const l = this.envTriggers.get(src) ?? []
+      l.push({ run, pitch: e.srcPitch ?? -1 }); this.envTriggers.set(src, l)
+    }
+    for (const id of [...this.envRun.keys()]) if (!seen.has(id)) { this.envRun.delete(id); this.envVals.delete(id) }
+  }
+  envValue(trackId: string, id: string): number { return this.envVals.get(`${trackId}|${id}`) ?? 0 }
+
   private lfoCfgsOf(tid: string, t: Y.Map<any>): LfoCfg[] {
     let cfgs = this.lfoCfgCache.get(tid)
     if (!cfgs) {
@@ -737,6 +762,7 @@ class Engine implements EngineApi {
     const newActive = new Map<string, { tid: string; dest: string; fxId: string; pkey: string }>()
     const syncedPos = playing ? this.transport.ticks : this.freeTicks()
     const audioTime = Tone.now()
+    const audible = Tone.immediate()   // envelopes follow what is sounding, not the look-ahead
     const bpm = this.transport.bpm.value
     const tick = this.transport.ticks
     const isArr = playing && this.mode === 'arr'
@@ -823,9 +849,10 @@ class Engine implements EngineApi {
           // free-run: integrate phase from the (possibly modulated) rate so a
           // changing Hz glides smoothly instead of jumping
           const effHz = this.lfoRateMod.get(lfo.id) ?? lfo.hz
-          let ph = (this.lfoPhase.get(lfo.id) ?? 0) + dt * effHz
+          const pk = `${tid}|${lfo.id}`   // a duplicated track's LFO has the same id
+          let ph = (this.lfoPhase.get(pk) ?? 0) + dt * effHz
           if (ph > 1e6) ph -= 1e6
-          this.lfoPhase.set(lfo.id, ph)
+          this.lfoPhase.set(pk, ph)
           raw = lfoShapeValue(lfo.shape, ph + lfo.phase)
         }
         this.lfoVals.set(lfo.id, raw)
@@ -833,6 +860,18 @@ class Engine implements EngineApi {
         for (const tg of lfo.targets) {
           const k = `${tg.dest}|${tg.fxId}|${tg.pkey}`
           lfoOff.set(k, (lfoOff.get(k) ?? 0) + raw * lfo.depth)
+          controlled.set(k, tg)
+        }
+      }
+
+      // ---- envelopes: a one-sided offset, full range at 100% ----
+      for (const env of this.envCfgsOf(tid, t)) {
+        const v = this.envRun.get(`${tid}|${env.id}`)?.at(audible, env) ?? 0
+        this.envVals.set(`${tid}|${env.id}`, v)
+        if (!env.on) continue
+        for (const tg of env.targets) {
+          const k = `${tg.dest}|${tg.fxId}|${tg.pkey}`
+          lfoOff.set(k, (lfoOff.get(k) ?? 0) + v * env.amt * 2)
           controlled.set(k, tg)
         }
       }
@@ -1000,7 +1039,7 @@ class Engine implements EngineApi {
       ;(l.get('targets') as Y.Array<Y.Map<any>> | undefined)?.forEach(tg => { if (tg.get('dest') === 'fx') s.add(tg.get('fxId') || '') })
       if (l.get('dest') === 'fx') s.add((l.get('fxId') as string) || '')   // legacy single-field mapping
     })
-    ;(t.get('macros') as Y.Array<Y.Map<any>> | undefined)?.forEach(m => {
+    for (const k of ['envs', 'macros']) (t.get(k) as Y.Array<Y.Map<any>> | undefined)?.forEach(m => {
       ;(m.get('targets') as Y.Array<Y.Map<any>> | undefined)?.forEach(tg => { if (tg.get('dest') === 'fx') s.add(tg.get('fxId') || '') })
     })
     ;(t.get('auto') as Y.Map<any> | undefined)?.forEach((_a, k) => {
@@ -1129,6 +1168,7 @@ class Engine implements EngineApi {
     if (!t || t.get('kind') === 'bus') { toast('Buses can’t be frozen — freeze the tracks feeding them'); return }
     // a frozen track is one bounced audio stream; pads routed elsewhere can't ride it
     if (hasRoutedPads(t)) { toast('This track has pads routed to other outputs — set them back to the track to freeze it'); return }
+    if (hasForeignEnv(t)) { toast('This track has an envelope triggered by another track, so it can’t be frozen'); return }
     await this.ensureStarted()
     this.freezingIds.add(trackId)
     this.emit()
@@ -1704,7 +1744,7 @@ class Engine implements EngineApi {
       if (!rec) { structural.add(tid); continue }
       // any edit that touches what the freeze baked → back to live processing
       if (this.frozen.has(tid)) {
-        const BAKED = ['inst', 'fx', 'midifx', 'lfos', 'macros', 'auto']
+        const BAKED = ['inst', 'fx', 'midifx', 'envs', 'lfos', 'macros', 'auto']
         const sub = path.length > 1 ? String(path[1]) : ''
         let hit = BAKED.includes(sub)
         if (!hit && path.length === 1) ev.changes.keys.forEach((_c, key) => { if (BAKED.includes(key)) hit = true })
@@ -1722,7 +1762,7 @@ class Engine implements EngineApi {
           else if (key === 'inst') structural.add(tid)
           else if (key === 'fx') fxDirty.add(tid)
           else if (key === 'midifx') this.refreshPart(rec)
-          else if (key === 'lfos' || key === 'macros' || key === 'auto') this.scheduleWiringRefresh()
+          else if (key === 'envs' || key === 'lfos' || key === 'macros' || key === 'auto') this.scheduleWiringRefresh()
         })
       } else if (path[1] === 'sends' || path[1] === 'padOut') {
         this.rewireBuses()
@@ -1778,7 +1818,7 @@ class Engine implements EngineApi {
           })
           if (rebuild || !bf) fxDirty.add(tid)
         } else fxDirty.add(tid)   // add / remove / reorder an effect
-      } else if (path[1] === 'lfos' || path[1] === 'macros' || path[1] === 'auto') {
+      } else if (path[1] === 'envs' || path[1] === 'lfos' || path[1] === 'macros' || path[1] === 'auto') {
         // modulation-target topology changed → bypassed devices may need to wake
         this.scheduleWiringRefresh()
       }
@@ -1945,7 +1985,7 @@ class Engine implements EngineApi {
       // skip a note that can't schedule (e.g. two on the same tick restarting one
       // oscillator-based voice) rather than killing the part's callback
       try { rec.inst.trigger(ev.p, Math.max(0.02, Tone.Ticks(ev.d).toSeconds()), when, vel) } catch { /* ok */ }
-      this.fireDucks(rec.id, ev.p, when)
+      this.fireDucks(rec.id, ev.p, when, when + Math.max(0.02, Tone.Ticks(ev.d).toSeconds()), vel)
     }, events as any)
     part.loop = true
     part.loopStart = 0
@@ -2492,6 +2532,7 @@ class Engine implements EngineApi {
     this.sessionArmed = []
     this.built.forEach(rec => this.stopTrackNow(rec))
     this.clearArrParts()
+    this.envRun.forEach(e => e.stop(Tone.immediate()))
     const t = this.transport
     t.stop()
     t.loop = false
@@ -2627,10 +2668,11 @@ class Engine implements EngineApi {
       if (active) break
       if (r.fx.some(f => !!f.fx.tick)) { active = true; break }
       const t = trackById(r.id)
-      if (((t?.get('lfos') as Y.Array<any> | undefined)?.length ?? 0) > 0) { active = true; break }
+      if (((t?.get('lfos') as Y.Array<any> | undefined)?.length ?? 0) > 0 || ((t?.get('envs') as Y.Array<any> | undefined)?.length ?? 0) > 0) { active = true; break }
     }
     this.modActive = active
     this.rebuildDuckTriggers()
+    this.rebuildEnvTriggers()
     this.recomputeBusIdle()
   }
 
@@ -2661,12 +2703,14 @@ class Engine implements EngineApi {
       if (bf && !bf.bypassed) wire(m, bf.fx)
     })
   }
-  /** A note fired on `tid` — kick any duck listening to that track (or pad). */
-  private fireDucks(tid: string, pitch: number, when: number) {
-    const list = this.duckTriggers.get(tid)
-    if (!list) return
+  /** A note fired on `tid` — kick any duck and re-trigger any envelope listening
+   *  to that track (or pad). `end` Infinity = held until previewOff. */
+  private fireDucks(tid: string, pitch: number, when: number, end: number, vel: number, live = false) {
+    const list = this.duckTriggers.get(tid), envs = this.envTriggers.get(tid)
+    if (!list && !envs) return
     const pad = pitch >= 16 && pitch < 80 ? (pitch - 16) >> 2 : ((pitch % 16) + 16) % 16   // Drum Kit 0–7, Kitbash 0–15 (+ layer auditions)
-    for (const d of list) if (d.pitch < 0 || d.pitch === pad) d.fx.trigger?.(when)
+    if (list) for (const d of list) if (d.pitch < 0 || d.pitch === pad) d.fx.trigger?.(when)
+    if (envs) for (const d of envs) if (d.pitch < 0 || d.pitch === pad) d.run.hit(live ? Tone.immediate() : when, end, vel)
   }
 
   // ---- idle send-bus cut ----
@@ -2695,7 +2739,7 @@ class Engine implements EngineApi {
         tgs?.forEach(x => { if (x.get('dest') === 'send') has = true })
         return has
       }
-      if (this.lfoCfgsOf(t.get('id') as string, t).some(l => l.on && l.targets.some(tg =>
+      if ([...this.lfoCfgsOf(t.get('id') as string, t), ...this.envCfgsOf(t.get('id') as string, t)].some(l => l.on && l.targets.some(tg =>
         tg.dest === 'send' || (tg.dest === 'macro' && macroHasSend(tg.pkey))))) { sendMod = true; break }
     }
     if (!sendMod && this.mode === 'session') {
@@ -2756,12 +2800,15 @@ class Engine implements EngineApi {
   previewOn(trackId: string | null, p: number, vel: number) {
     if (!this.started || !trackId) return
     this.built.get(trackId)?.inst.noteOn(p, vel)
-    this.fireDucks(trackId, p, Tone.now())
+    // pads are one-shots (a pad click never sends a note-off): fixed gate
+    const drum = this.built.get(trackId)?.kind === 'drum'
+    this.fireDucks(trackId, p, Tone.now(), drum ? Tone.immediate() + 0.25 : Infinity, vel, true)
   }
 
   previewOff(trackId: string | null, p: number) {
     if (!this.started || !trackId) return
     this.built.get(trackId)?.inst.noteOff(p)
+    if (this.built.get(trackId)?.kind !== 'drum') this.envTriggers.get(trackId)?.forEach(d => d.run.release(Tone.immediate()))
   }
 
   /**

@@ -143,6 +143,8 @@ export interface EngineApi {
   getPitchHz(): number
   /** Live LFO output [-1,1] for the UI indicator. */
   lfoValue(lfoId: string): number
+  /** Live track-envelope level [0,1] for the UI indicator. */
+  envValue(trackId: string, envId: string): number
 
   // ---- track freeze ----
   freezeTrack(trackId: string): Promise<void>

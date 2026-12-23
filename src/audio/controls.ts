@@ -25,7 +25,7 @@ import { normFromSpec, valueFromSpec, instSchema, fxSchema, midiFxSchema, mixSpe
 import type { ParamSpec } from './schema'
 import {
   trackById, masterFx, setInstParam, setFxParam, setMidiFxParam, setTrackMix, setBusSend, setMacroValue,
-  setLfoField, setInstOut, setFxOut, setBpm, setSwing, setHumanize, setFxOn, setMidiFxOn, setMetaField,
+  setLfoField, setEnvField, setInstOut, setFxOut, setBpm, setSwing, setHumanize, setFxOn, setMidiFxOn, setMetaField,
 } from '../state/doc'
 import { ui, setUI } from '../state/store'
 
@@ -34,7 +34,7 @@ export type CtlKind = 'param' | 'toggle' | 'trigger'
 
 export function ctlKind(id: string): CtlKind {
   const head = id.split('|')[0]
-  if (['fxon', 'mfxon', 'lfoon', 'mute', 'solo', 'arm', 'metro', 'rec'].includes(head)) return 'toggle'
+  if (['fxon', 'mfxon', 'lfoon', 'envon', 'mute', 'solo', 'arm', 'metro', 'rec'].includes(head)) return 'toggle'
   if (['clip', 'scene', 'stop', 'stopall', 'play'].includes(head)) return 'trigger'
   return 'param'
 }
@@ -101,6 +101,7 @@ function applyParam(id: string, norm: number, spec: CtlSpec) {
     case 'fx': if (fxMap(p[1], p[2])) setFxParam(p[1], p[2], p[3], v); return
     case 'mfx': if (trackById(p[1])) setMidiFxParam(p[1], p[2], p[3], v); return
     case 'lfo': if (trackById(p[1])) setLfoField(p[1], p[2], p[3], v); return
+    case 'env': if (trackById(p[1])) setEnvField(p[1], p[2], { [p[3]]: v }); return
     case 'vol': if (trackById(p[1])) setTrackMix(p[1], { gain: Math.round(v * 10) / 10 }); return
     case 'pan': if (trackById(p[1])) setTrackMix(p[1], { pan: v }); return
     case 'send': if (trackById(p[1])) setBusSend(p[1], p[2], v); return
@@ -128,6 +129,7 @@ function toggleState(id: string): boolean | null {
     case 'fxon': { const f = fxMap(p[1], p[2]); return f ? f.get('on') !== false : null }
     case 'mfxon': { const f = byId(trackById(p[1])?.get('midifx'), p[2]); return f ? f.get('on') !== false : null }
     case 'lfoon': { const l = byId(trackById(p[1])?.get('lfos'), p[2]); return l ? !!l.get('on') : null }
+    case 'envon': { const l = byId(trackById(p[1])?.get('envs'), p[2]); return l ? !!l.get('on') : null }
     case 'mute': { const t = trackById(p[1]); return t ? !!t.get('mute') : null }
     case 'solo': { const t = trackById(p[1]); return t ? !!t.get('solo') : null }
     case 'arm': return trackById(p[1]) ? ui.armTrackId === p[1] : null
@@ -142,6 +144,7 @@ function setToggle(id: string, on: boolean) {
     case 'fxon': setFxOn(p[1], p[2], on); return
     case 'mfxon': setMidiFxOn(p[1], p[2], on); return
     case 'lfoon': setLfoField(p[1], p[2], 'on', on ? 1 : 0, on ? 'Enable LFO' : 'Disable LFO'); return
+    case 'envon': setEnvField(p[1], p[2], { on: on ? 1 : 0 }, on ? 'Enable envelope' : 'Disable envelope'); return
     case 'mute': setTrackMix(p[1], { mute: on }); return
     case 'solo': setTrackMix(p[1], { solo: on }); return
     case 'arm': setUI({ armTrackId: on ? p[1] : (ui.armTrackId === p[1] ? null : ui.armTrackId) }); return

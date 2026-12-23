@@ -47,7 +47,7 @@ use std::collections::HashMap;
 
 use sf_dsp::make_effect;
 use sf_dsp::util::lfo_shape_value;
-use sf_project::project::{clip_key, AutoPoint, FxJSON, ProjectJSON, SendBus};
+use sf_project::project::{clip_key, AutoPoint, FxJSON, ProjectJSON, SendBus, TrackKind};
 use sf_project::registry::{fx_params, inst_params, ParamSpec};
 
 use sf_project::BAR;
@@ -161,12 +161,75 @@ struct LfoState {
     targets: Vec<u32>, // route indices
 }
 
+/// A note-triggered envelope: port of schema.ts `NoteEnv` (change both
+/// together). Times are in `ModState::clock` seconds.
+#[derive(Debug, Clone)]
+struct EnvState {
+    id: String,
+    on: bool,
+    a: f64,
+    h: f64,
+    d: f64,
+    s: f64,
+    r: f64,
+    amt: f32,
+    vel: f64,
+    src: usize,
+    pitch: i32,
+    targets: Vec<u32>,
+    t0: f64, // −1 = never triggered
+    end: f64,
+    v0: f64,
+    peak: f64,
+    held: u32,
+}
+
+impl EnvState {
+    fn level(&self, t: f64) -> f64 {
+        if self.t0 < 0.0 {
+            return 0.0;
+        }
+        let k = (-5.0f64).exp();
+        let fall = |u: f64| if u >= 1.0 { 0.0 } else { ((-5.0 * u).exp() - k) / (1.0 - k) };
+        let on = |x: f64| {
+            if x < self.a {
+                return self.v0 + (self.peak - self.v0) * (x / self.a);
+            }
+            let sus = self.s * self.peak;
+            if x < self.a + self.h { self.peak } else { sus + (self.peak - sus) * fall((x - self.a - self.h) / self.d) }
+        };
+        if t <= self.end {
+            on(t - self.t0)
+        } else {
+            on((self.end - self.t0).max(0.0)) * fall((t - self.end) / self.r)
+        }
+    }
+    /// A note at `t` lasting `dur` seconds (infinite = held until release).
+    fn hit(&mut self, t: f64, dur: f64, vel: f64) {
+        let v = self.level(t);
+        self.end = if self.t0 >= 0.0 { self.end.max(t + dur) } else { t + dur };
+        self.v0 = v;
+        self.t0 = t;
+        self.peak = 1.0 - self.vel * (1.0 - vel);
+        if dur.is_infinite() {
+            self.held += 1;
+        }
+    }
+    fn release(&mut self, t: f64) {
+        self.held = self.held.saturating_sub(1);
+        if self.held == 0 && self.end.is_infinite() {
+            self.end = t;
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct TrackMod {
     env: Vec<EnvLane>,
     arr_env: Vec<ArrLane>,
     auto: Vec<AutoLane>,
     lfos: Vec<LfoState>,
+    envs: Vec<EnvState>,
 }
 
 /// All modulation state, pre-resolved at graph build. The scratch arrays are
@@ -178,6 +241,10 @@ pub struct ModState {
     tracks: Vec<TrackMod>,
     master_auto: Vec<AutoLane>,
     sample_rate: f64,
+    /// Seconds of audio rendered: the envelopes' time base.
+    clock: f64,
+    /// Drum tracks: their pads are one-shots, so live hits get a fixed gate.
+    drum: Vec<bool>,
     // per-block scratch, all sized routes.len()
     auto_norm: Vec<f32>,
     auto_set: Vec<bool>,
@@ -192,6 +259,43 @@ pub struct ModState {
 }
 
 impl ModState {
+    /// A note fired on track `src`: re-trigger every envelope listening to it.
+    /// `dur` None = a live key, held until [`Self::release_envs`].
+    pub(crate) fn hit_envs(&mut self, src: usize, pad: i32, dur: Option<f32>, vel: f32) {
+        let drum = self.drum.get(src).copied().unwrap_or(false);
+        let dur = dur.map_or(if drum { 0.25 } else { f64::INFINITY }, f64::from);
+        let t = self.clock;
+        for e in self.tracks.iter_mut().flat_map(|t| t.envs.iter_mut()) {
+            if e.src == src && (e.pitch < 0 || e.pitch == pad) {
+                e.hit(t, dur, vel as f64);
+            }
+        }
+    }
+    pub(crate) fn release_envs(&mut self, src: usize) {
+        let t = self.clock;
+        for e in self.tracks.iter_mut().flat_map(|t| t.envs.iter_mut()) {
+            if e.src == src {
+                e.release(t);
+            }
+        }
+    }
+    /// Transport stop: let every envelope go.
+    pub(crate) fn stop_envs(&mut self) {
+        let t = self.clock;
+        for e in self.tracks.iter_mut().flat_map(|t| t.envs.iter_mut()) {
+            e.held = 0;
+            e.end = e.end.min(t);
+        }
+    }
+    /// Graph rebuild: keep the envelopes of track `oi` running on track `ni`.
+    pub(crate) fn carry_envs(&mut self, ni: usize, old: &ModState, oi: usize) {
+        self.clock = old.clock;
+        for e in &mut self.tracks[ni].envs {
+            if let Some(o) = old.tracks[oi].envs.iter().find(|o| o.id == e.id) {
+                (e.t0, e.end, e.v0, e.peak, e.held) = (o.t0, o.end, o.v0, o.peak, o.held);
+            }
+        }
+    }
     /// Number of dest-"midi" override slots (sizes [`crate::midimod::MidiModShared`]).
     pub(crate) fn midi_override_count(&self) -> usize {
         self.midi_quant.len()
@@ -591,6 +695,37 @@ pub(crate) fn build_mod_state(
             });
         }
 
+        for e in t.envs.iter().flatten() {
+            let src = match e.src.as_deref() {
+                None | Some("") => ti,
+                Some(id) => track_ids.iter().position(|x| x == id).unwrap_or(usize::MAX),
+            };
+            let targets = e
+                .targets
+                .iter()
+                .filter_map(|g| b.track_route(ti, &format!("{}|{}|{}", g.dest, g.fx_id, g.pkey)))
+                .collect();
+            tm.envs.push(EnvState {
+                id: e.id.clone().unwrap_or_default(),
+                on: e.on != 0.0,
+                a: e.a.max(1e-4),
+                h: e.h.max(0.0),
+                d: e.d.max(1e-4),
+                s: e.s,
+                r: e.r.max(1e-4),
+                amt: e.amt as f32,
+                vel: e.vel,
+                src,
+                pitch: e.src_pitch.unwrap_or(-1.0) as i32,
+                targets,
+                t0: -1.0,
+                end: 0.0,
+                v0: 0.0,
+                peak: 1.0,
+                held: 0,
+            });
+        }
+
         tracks.push(tm);
     }
 
@@ -612,6 +747,8 @@ pub(crate) fn build_mod_state(
         tracks,
         master_auto,
         sample_rate: sample_rate.max(1.0) as f64,
+        clock: 0.0,
+        drum: project.tracks.iter().map(|t| t.kind == TrackKind::Drum).collect(),
         auto_norm: vec![0.0; n],
         auto_set: vec![false; n],
         lfo_off: vec![0.0; n],
@@ -669,6 +806,8 @@ impl EngineGraph {
                 tracks,
                 master_auto,
                 sample_rate,
+                clock,
+                drum: _,
                 auto_norm,
                 auto_set,
                 lfo_off,
@@ -683,6 +822,7 @@ impl EngineGraph {
             let in_session = playing && mode == Mode::Session;
             let in_arr = playing && mode == Mode::Arr;
             let dt = (frames as f64 / *sample_rate).min(0.1);
+            *clock += dt;
             let has_midi = !midi_quant.is_empty();
             if has_midi {
                 self.midi_shared.advance(frames);
@@ -749,6 +889,15 @@ impl EngineGraph {
                     }
                     for &r in &lfo.targets {
                         lfo_off[r as usize] += raw * lfo.depth;
+                        active[r as usize] = true;
+                    }
+                }
+
+                // envelopes: a one-sided offset, full range at 100%
+                for e in tm.envs.iter().filter(|e| e.on) {
+                    let v = e.level(*clock) as f32 * e.amt * 2.0;
+                    for &r in &e.targets {
+                        lfo_off[r as usize] += v;
                         active[r as usize] = true;
                     }
                 }
@@ -858,6 +1007,31 @@ mod tests {
         assert!((env_value_at(&tight, 0.25) - 0.25).abs() < 1e-6);
     }
 
+    #[test]
+    fn note_env_matches_the_browser_engine() {
+        // the values schema.ts NoteEnv gives for the same notes
+        let mut e = EnvState {
+            id: String::new(), on: true, a: 0.1, h: 0.05, d: 0.4, s: 0.5, r: 0.2, amt: 1.0, vel: 0.5, src: 0, pitch: -1,
+            targets: vec![], t0: -1.0, end: 0.0, v0: 0.0, peak: 1.0, held: 0,
+        };
+        let mut got = vec![];
+        e.hit(0.0, 0.5, 1.0);
+        for t in [0.05, 0.12, 0.3, 0.6] {
+            got.push(e.level(t));
+        }
+        e.hit(0.62, f64::INFINITY, 0.4); // re-trigger mid-release, softer, held
+        for t in [0.65, 0.72, 2.0] {
+            got.push(e.level(t));
+        }
+        e.release(2.0);
+        for t in [2.05, 2.3] {
+            got.push(e.level(t));
+        }
+        let want = [0.500000000, 1.000000000, 0.573805810, 0.038152488, 0.225258749, 0.700000000, 0.350000000, 0.098582642, 0.000000000];
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-6, "{got:?} vs {want:?}");
+        }
+    }
     #[test]
     fn lfo_sync_phase_matches_div_ticks() {
         // rate index 5 = "1/4" = 96 ticks per cycle
@@ -969,6 +1143,7 @@ mod tests {
                 locked: None,
                 send: None,
                 lfos: Some(lfos),
+                envs: None,
                 macros: None,
                 midifx: None,
                 auto: None,
@@ -1119,6 +1294,7 @@ mod tests {
                     locked: None,
                     send: None,
                     lfos: None,
+                    envs: None,
                     macros: None,
                     midifx: None,
                     auto: None,

@@ -182,6 +182,38 @@ pub struct LfoJSON {
     pub targets: Option<Vec<ModTarget>>,
 }
 
+/// Note-triggered track envelope (seconds; levels 0..1; `amt` −1..1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvJSON {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(deserialize_with = "de_num")]
+    pub on: f64,
+    #[serde(deserialize_with = "de_num")]
+    pub a: f64,
+    #[serde(deserialize_with = "de_num")]
+    pub h: f64,
+    #[serde(deserialize_with = "de_num")]
+    pub d: f64,
+    #[serde(deserialize_with = "de_num")]
+    pub s: f64,
+    #[serde(deserialize_with = "de_num")]
+    pub r: f64,
+    #[serde(deserialize_with = "de_num")]
+    pub amt: f64,
+    #[serde(deserialize_with = "de_num")]
+    pub vel: f64,
+    /// Track whose notes trigger it; empty = its own track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
+    /// One drum pad, or −1 / absent for any note.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_num_opt")]
+    pub src_pitch: Option<f64>,
+    #[serde(default)]
+    pub targets: Vec<ModTarget>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MacroJSON {
     pub name: String,
@@ -279,6 +311,8 @@ pub struct TrackJSON {
     pub send: Option<SendBus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lfos: Option<Vec<LfoJSON>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envs: Option<Vec<EnvJSON>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub macros: Option<Vec<MacroJSON>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

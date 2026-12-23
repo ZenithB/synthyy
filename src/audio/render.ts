@@ -14,7 +14,7 @@ import * as Tone from 'tone'
 import { BAR, PPQ, Note, clamp } from '../types'
 import { exportProject, arrEndTicks, meta as docMeta, ProjectJSON, TrackJSON, ClipJSON, FxJSON } from '../state/doc'
 import { makeInstrument, makeEffect, setRateBpm, Inst, Fx, kitbashBuffers, loadVelcroModule } from './devices'
-import { instSchema, fxSchema, mixSpec, lfoShapeValue, LFO_DIV_TICKS, LFO_PARAMS, midiFxSchema, valueFromSpec } from './schema'
+import { instSchema, fxSchema, mixSpec, lfoShapeValue, NoteEnv, LFO_DIV_TICKS, LFO_PARAMS, midiFxSchema, valueFromSpec } from './schema'
 import { applyMidiFx } from './midifx'
 import { getSampleBuffer } from './samples'
 import { clipAudioBuffer, configureAudioPlayer } from './audioclip'
@@ -75,6 +75,7 @@ type OffTrack = {
   midiDirty: boolean
   midiRebuildAt: number
   // free-LFO phase integration so an LFO can modulate another LFO's rate offline
+  envRuns: NoteEnv[]                 // one per json.envs entry
   lfoPhase: Map<string, number>
   lfoRateMod: Map<string, number>    // lfoId → modulated Hz (applied next frame)
   lfoLastTime: number
@@ -243,6 +244,7 @@ function buildOffTrack(t: TrackJSON, master: Tone.Volume, returnInputs: Tone.Ton
     json: t, inst, fx, tail: prev, panner, vol, sendA, sendB, loopLen: BAR, envEntries: null,
     autoEntries: null, fbGain: null,
     midiParts: [], midiMod: new Map(), midiQuant: new Map(), midiDirty: false, midiRebuildAt: 0,
+    envRuns: (t.envs ?? []).map(() => new NoteEnv()),
     lfoPhase: new Map(), lfoRateMod: new Map(), lfoLastTime: 0,
   }
 }
@@ -374,6 +376,16 @@ function applyMod(ot: OffTrack, posTicks: number, audioTime: number, bpm: number
     }
   })
 
+  // track envelopes: one-sided offset, full range at 100% (mirrors the live loop)
+  ot.json.envs?.forEach((env, i) => {
+    const v = ot.envRuns[i].at(audioTime, env)
+    if (env.on) for (const tg of env.targets) {
+      const k = `${tg.dest}|${tg.fxId || ''}|${tg.pkey}`
+      lfoOff.set(k, (lfoOff.get(k) ?? 0) + v * env.amt * 2)
+      controlled.set(k, { dest: tg.dest, fxId: tg.fxId || '', pkey: tg.pkey })
+    }
+  })
+
   for (const [k, tg] of controlled) {
     const r = resolveTarget(ot, tg.dest, tg.fxId, tg.pkey)
     if (!r) continue
@@ -391,6 +403,16 @@ function applyMod(ot: OffTrack, posTicks: number, audioTime: number, bpm: number
   }
 }
 
+/** A note on track `tid` re-triggers the envelopes listening to it. */
+function hitEnvs(tracks: OffTrack[], tid: string, pitch: number, when: number, end: number, vel: number) {
+  const pad = pitch >= 16 && pitch < 80 ? (pitch - 16) >> 2 : ((pitch % 16) + 16) % 16
+  for (const ot of tracks) ot.json.envs?.forEach((e, i) => {
+    if ((e.src || (ot.json.id ?? ot.json.name)) === tid && ((e.srcPitch ?? -1) < 0 || e.srcPitch === pad)) ot.envRuns[i].hit(when, end, vel)
+  })
+}
+/** Modulation step: finer when an envelope runs, so its attack survives (live runs at ~60 Hz). */
+const modStep = (tracks: OffTrack[]) => (tracks.some(o => o.json.envs?.some(e => e.on)) ? '128n' : '32n')
+
 /**
  * Clip scheduler for one offline track (shared by the full export and track
  * freeze). The clip's internal pattern always loops (loopEnd = lenTicks);
@@ -406,7 +428,7 @@ function makeClipScheduler(
   root: number,
   scaleId: string,
   totalTicks: number,
-  fireDucks: (tid: string, pitch: number, when: number) => void,
+  fireDucks: (tid: string, pitch: number, when: number, end: number, vel: number) => void,
   humanize = 0,
 ) {
   const t = ot.json
@@ -471,7 +493,7 @@ function makeClipScheduler(
       // → "Start time must be strictly greater than previous start time", which
       // aborts the bounce. Skip the duplicate (inaudible anyway on a mono voice).
       try { ot.inst.trigger(ev.p, Math.max(0.02, Tone.Ticks(ev.d).toSeconds()), when, vel) } catch { /* ok */ }
-      fireDucks(tid, ev.p, when)
+      fireDucks(tid, ev.p, when, when + Math.max(0.02, Tone.Ticks(ev.d).toSeconds()), vel)
     }, expand() as any)
     part.loop = true
     part.loopStart = 0
@@ -529,7 +551,8 @@ async function renderBuffer(
       list.push({ dev, pitch: f.srcPitch ?? -1 })
       duckTriggers.set(f.srcTrack, list)
     }
-    const fireDucks = (tid: string, pitch: number, when: number) => {
+    const fireDucks = (tid: string, pitch: number, when: number, end: number, vel: number) => {
+      hitEnvs(offTracks, tid, pitch, when, end, vel)
       const list = duckTriggers.get(tid)
       if (!list) return
       const pad = pitch >= 16 && pitch < 80 ? (pitch - 16) >> 2 : ((pitch % 16) + 16) % 16   // Drum Kit 0–7, Kitbash 0–15 (+ layer auditions)
@@ -613,6 +636,22 @@ async function renderBuffer(
           scheduleClip(a, a.start, a.len, false)   // bounded: play once across [start, start+len)
         })
       }
+    })
+
+    // A track that isn't in this render (muted, or another track's stem) still
+    // triggers the sidechains and envelopes listening to it, as it does live:
+    // run its notes silently.
+    const wanted = new Set<string>(duckTriggers.keys())
+    for (const o of offTracks) o.json.envs?.forEach(e => { if (e.on && e.src) wanted.add(e.src) })
+    project.tracks.forEach(t => {
+      const tid = t.id ?? t.name
+      if (!wanted.has(tid) || offTracks.some(o => o.json === t)) return
+      const ghost = { json: t, inst: { trigger() {} }, midiParts: [], midiMod: new Map() } as unknown as OffTrack
+      const schedule = makeClipScheduler(ghost, root, scaleId, lengthTicks, fireDucks, project.meta.humanize ?? 0)
+      if (scope.kind === 'scene') {
+        const clip = project.clips[`${tid}|${sceneId}`]
+        if (clip && !clip.audio) schedule(clip, 0, clip.len, true)
+      } else Object.values(project.arr).forEach(a => { if (a.trackId === tid && !a.audio) schedule(a, a.start, a.len, false) })
     })
 
     // ---- bus routing (mirrors the live engine's rewireBuses) ----
@@ -712,7 +751,7 @@ async function renderBuffer(
       const posTicks = transport.getTicksAtTime(time)
       for (const ot of offTracks) applyMod(ot, posTicks, time, bpm, withAutomation)
       masterOffFx.forEach(d => d.tick?.(posTicks, true, bpm, time))   // offline time, NOT Tone.now()
-    }, '32n', 0)
+    }, modStep(offTracks), 0)
 
     transport.start(0.02, `${fromTicks}i`)
   }
@@ -783,7 +822,7 @@ async function renderTrackTap(
     const ot = buildOffTrack(t, master, [], false, false)
     Tone.connect(ot.tail, Tone.getDestination())
 
-    const scheduleClip = makeClipScheduler(ot, root, scaleId, lengthTicks, () => { /* ducks stay live */ }, project.meta.humanize ?? 0)
+    const scheduleClip = makeClipScheduler(ot, root, scaleId, lengthTicks, (...a) => hitEnvs([ot], ...a) /* ducks stay live */, project.meta.humanize ?? 0)
     if (clip) {
       ot.loopLen = clip.len
       if (clip.env) ot.envEntries = Object.entries(clip.env)
@@ -805,7 +844,7 @@ async function renderTrackTap(
     transport.scheduleRepeat(time => {
       const posTicks = transport.getTicksAtTime(time)
       applyMod(ot, posTicks, time, bpm, !!clip)
-    }, '32n', 0)
+    }, modStep([ot]), 0)
 
     transport.start(0.02, '0i')
   }

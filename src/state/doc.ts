@@ -67,6 +67,8 @@ export type ClipJSON = {
 // mode) and pad index within a drum track (-1 = any note on the track).
 export type FxJSON = { id?: string; type: string; on: boolean; params: Record<string, number>; out?: number; srcTrack?: string; srcPitch?: number }
 export type LfoJSON = { id?: string; on: number; shape: number; sync: number; rate: number; hz: number; depth: number; phase: number; dest: string; fxId: string; pkey: string; targets?: { dest: string; fxId: string; pkey: string }[] }
+/** Track envelope: `src` '' = this track's own notes, else a track id; `srcPitch` -1 = any note, else one drum pad. */
+export type EnvJSON = { id?: string; on: number; a: number; h: number; d: number; s: number; r: number; amt: number; vel: number; src?: string; srcPitch?: number; targets: { dest: string; fxId: string; pkey: string }[] }
 export type MacroJSON = { name: string; value: number; targets: { dest: string; fxId: string; pkey: string }[] }
 export type MidiFxJSON = { id?: string; type: string; on: boolean; params: Record<string, number> }
 export type ReturnJSON = { id?: string; name: string; fxType: string; params: Record<string, number>; gain: number }
@@ -85,6 +87,7 @@ export type TrackJSON = {
   padOut?: Record<string, string>
   locked?: boolean                      // built-in (e.g. the A/B send buses) — cannot be deleted
   send?: 'A' | 'B' | 'F'               // marks the built-in send buses (id-independent): A, B, or Feedback
+  envs?: EnvJSON[]                      // note-triggered envelopes (additive)
   lfos?: LfoJSON[]; macros?: MacroJSON[]; midifx?: MidiFxJSON[]
   // arrangement automation: paramId ("dest|fxId|pkey") → breakpoints in absolute song ticks
   auto?: Record<string, { t: number; v: number }[]>
@@ -190,6 +193,19 @@ function yLfo(l: LfoJSON) {
   m.set('targets', targets)
   return m
 }
+function yTargets(list: { dest: string; fxId: string; pkey: string }[] = []) {
+  const a = new Y.Array<Y.Map<any>>()
+  a.push(list.map(tg => { const m = new Y.Map<any>(); m.set('dest', tg.dest); m.set('fxId', tg.fxId || ''); m.set('pkey', tg.pkey); return m }))
+  return a
+}
+function yEnv(e: EnvJSON) {
+  const m = new Y.Map<any>()
+  m.set('id', e.id ?? id8())
+  for (const k of ['on', 'a', 'h', 'd', 's', 'r', 'amt', 'vel'] as const) m.set(k, e[k])
+  m.set('src', e.src ?? ''); m.set('srcPitch', e.srcPitch ?? -1)
+  m.set('targets', yTargets(e.targets))
+  return m
+}
 function yMacro(mc: MacroJSON) {
   const m = new Y.Map<any>()
   m.set('name', mc.name); m.set('value', mc.value)
@@ -245,6 +261,7 @@ function yTrack(t: TrackJSON) {
   const lfoArr = new Y.Array<Y.Map<any>>()
   if (t.lfos?.length) lfoArr.push(t.lfos.map(yLfo))
   m.set('lfos', lfoArr)
+  if (t.envs?.length) { const ea = new Y.Array<Y.Map<any>>(); ea.push(t.envs.map(yEnv)); m.set('envs', ea) }
   if (t.macros?.length) { const ma = new Y.Array<Y.Map<any>>(); ma.push(t.macros.map(yMacro)); m.set('macros', ma) }
   if (t.midifx?.length) { const mx = new Y.Array<Y.Map<any>>(); mx.push(t.midifx.map(yMidiFx)); m.set('midifx', mx) }
   m.set('gain', t.gain)
@@ -759,6 +776,39 @@ export function setLfoTarget(trackId: string, lfoId: string, dest: string, fxId:
     m.set('dest', dest); m.set('fxId', fxId); m.set('pkey', pkey)
   })
 }
+
+// ---------- track envelopes ----------
+const envArrOf = (t: Y.Map<any> | undefined) => t?.get('envs') as Y.Array<Y.Map<any>> | undefined
+const envById = (trackId: string, id: string) => envArrOf(trackById(trackId))?.toArray().find(e => e.get('id') === id)
+export function addEnv(trackId: string): string {
+  const id = id8()
+  mutate('Add envelope', () => {
+    const t = trackById(trackId); if (!t) return
+    let a = envArrOf(t)
+    if (!a) { a = new Y.Array<Y.Map<any>>(); t.set('envs', a) }
+    a.push([yEnv({ id, on: 1, a: 0.005, h: 0, d: 0.3, s: 0, r: 0.2, amt: 0.5, vel: 0, targets: [] })])
+  })
+  return id
+}
+export function removeEnv(trackId: string, id: string) {
+  mutate('Remove envelope', () => {
+    const a = envArrOf(trackById(trackId)); const i = a?.toArray().findIndex(e => e.get('id') === id) ?? -1
+    if (i >= 0) a!.delete(i)
+  })
+}
+export function setEnvField(trackId: string, id: string, patch: Partial<Omit<EnvJSON, 'targets' | 'id'>>, label = 'Edit envelope') {
+  mutate(label, () => { const e = envById(trackId, id); if (e) for (const [k, v] of Object.entries(patch)) e.set(k, v) })
+}
+export function setEnvTarget(trackId: string, id: string, tg: { dest: string; fxId: string; pkey: string }, on: boolean) {
+  mutate(on ? 'Map envelope' : 'Unmap envelope', () => {
+    const a = envById(trackId, id)?.get('targets') as Y.Array<Y.Map<any>> | undefined; if (!a) return
+    for (let j = a.length - 1; j >= 0; j--) { const m = a.get(j); if (m.get('dest') === tg.dest && (m.get('fxId') || '') === (tg.fxId || '') && m.get('pkey') === tg.pkey) a.delete(j) }
+    if (on) { const m = new Y.Map<any>(); m.set('dest', tg.dest); m.set('fxId', tg.fxId || ''); m.set('pkey', tg.pkey); a.push([m]) }
+  })
+}
+export const envToJSON = (e: Y.Map<any>): EnvJSON => ({ ...(e.toJSON() as EnvJSON), on: e.get('on') ? 1 : 0 })
+/** True when an envelope here listens to another track's notes. */
+export const hasForeignEnv = (t: Y.Map<any> | undefined) => !!envArrOf(t)?.toArray().some(e => e.get('src') && e.get('src') !== t!.get('id'))
 
 export function lfosOf(t: Y.Map<any>): Y.Array<Y.Map<any>> | undefined {
   return t.get('lfos') as Y.Array<Y.Map<any>> | undefined
@@ -1638,6 +1688,7 @@ export function exportProject(): ProjectJSON {
         output: t.get('output') ?? 'master',
         sends: (() => { const sm = t.get('sends') as Y.Map<number> | undefined; const o: Record<string, number> = {}; sm?.forEach((v, k) => { o[k] = v }); return o })(),
         lfos, macros, midifx,
+        ...(envArrOf(t)?.length ? { envs: envArrOf(t)!.toArray().map(envToJSON) } : {}),
         ...(() => {
           const po = t.get('padOut') as Y.Map<string> | undefined
           const o: Record<string, string> = {}
@@ -1707,8 +1758,13 @@ export function loadProject(json: ProjectJSON, label = 'Load project') {
       const sends = t.sends
         ? Object.fromEntries(Object.entries(t.sends).flatMap(([k, v]) => { const nk = tidMap.get(k); return nk ? [[nk, v]] : [] }))
         : t.sends
-      tracks.push([yTrack({ ...t, id: tid, output, sends, padOut })])
+      // sidechain and envelope triggers point at tracks too
+      const src = (id?: string) => (id ? tidMap.get(id) ?? '' : id)
+      const fx = t.fx.map(f => (f.srcTrack ? { ...f, srcTrack: src(f.srcTrack) } : f))
+      const envs = t.envs?.map(e => ({ ...e, src: src(e.src) }))
+      tracks.push([yTrack({ ...t, id: tid, output, sends, padOut, fx, envs })])
     }
+    masterFx.forEach(f => { const st = f.get('srcTrack'); if (st) f.set('srcTrack', tidMap.get(st) ?? '') })
     // migration: ensure the built-in A/B send buses exist (projects predating them,
     // or imports lacking them) so each track's A/B sends always resolve to a bus.
     const haveSend = (s: 'A' | 'B' | 'F') => json.tracks.some(t => t.kind === 'bus' && t.send === s)

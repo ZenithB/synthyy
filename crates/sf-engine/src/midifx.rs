@@ -502,6 +502,7 @@ mod tests {
             locked: None,
             send: None,
             lfos: None,
+            envs: None,
             macros: None,
             midifx: Some(vec![fx("chord", &[("i1", 12.0), ("i2", 0.0), ("i3", 0.0)])]),
             auto: None,

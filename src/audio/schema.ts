@@ -694,6 +694,65 @@ function lfoHash(n: number) {
   return x - Math.floor(x)
 }
 
+// ---------- track envelopes (modulation sources, re-triggered by notes) ----------
+export const ENV_PARAMS: ParamSpec[] = [
+  { key: 'a', label: 'Attack', min: 0.001, max: 8, def: 0.005, exp: true, fmt: fmtSecFine },
+  { key: 'h', label: 'Hold', min: 0, max: 2, def: 0, fmt: fmtSec },
+  { key: 'd', label: 'Decay', min: 0.005, max: 8, def: 0.3, exp: true, fmt: fmtSecFine },
+  { key: 's', label: 'Sustain', min: 0, max: 1, def: 0, fmt: fmtPct },
+  { key: 'r', label: 'Release', min: 0.005, max: 8, def: 0.2, exp: true, fmt: fmtSecFine },
+  { key: 'amt', label: 'Amount', min: -1, max: 1, def: 0.5, fmt: v => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%` },
+  { key: 'vel', label: 'Velocity', min: 0, max: 1, def: 0, fmt: fmtPct },
+]
+export type EnvShape = { a: number; h: number; d: number; s: number; r: number; vel: number }
+/** 1 → 0 over u = 0…1, exponential but reaching exactly 0. */
+const envFall = (u: number) => (u >= 1 ? 0 : (Math.exp(-5 * u) - Math.exp(-5)) / (1 - Math.exp(-5)))
+/**
+ * One track envelope's running state, 0..1. A hit restarts the attack from
+ * wherever the level is (so fast notes never click); the note's end starts
+ * the release. Hits may be queued ahead of time. Mirrored by sf-engine
+ * modulation.rs `NoteEnv` — change both together.
+ */
+export class NoteEnv {
+  private q: { t: number; end: number; vel: number }[] = []
+  private t0 = -1; private v0 = 0; private end = 0; private peak = 1; private held = 0
+  /** A note at time t lasting until `end` (Infinity = until release()). */
+  hit(t: number, end: number, vel: number) {
+    let i = this.q.length
+    while (i > 0 && this.q[i - 1].t > t) i--
+    this.q.splice(i, 0, { t, end, vel })
+    if (end === Infinity) this.held++
+  }
+  /** A held note ended; the envelope releases when none are left. */
+  release(t: number) {
+    if (this.held > 0) this.held--
+    if (this.held) return
+    for (const h of this.q) if (h.end === Infinity) h.end = Math.max(t, h.t)
+    if (this.end === Infinity) this.end = t
+  }
+  /** Transport stop: drop what's queued and let go. */
+  stop(t: number) { this.q = []; this.held = 0; this.end = Math.min(this.end, t) }
+  private level(t: number, c: EnvShape): number {
+    if (this.t0 < 0) return 0
+    const on = (x: number) => {
+      if (x < c.a) return this.v0 + (this.peak - this.v0) * (x / c.a)
+      const sus = c.s * this.peak
+      return x < c.a + c.h ? this.peak : sus + (this.peak - sus) * envFall((x - c.a - c.h) / c.d)
+    }
+    if (t <= this.end) return on(t - this.t0)
+    return on(Math.max(0, this.end - this.t0)) * envFall((t - this.end) / c.r)
+  }
+  at(t: number, c: EnvShape): number {
+    while (this.q.length && this.q[0].t <= t) {
+      const h = this.q.shift()!
+      const v = this.level(h.t, c)
+      this.end = this.t0 >= 0 ? Math.max(h.end, this.end) : h.end   // an earlier, longer note keeps it open
+      this.v0 = v; this.t0 = h.t; this.peak = 1 - c.vel * (1 - h.vel)
+    }
+    return this.level(t, c)
+  }
+}
+
 /** LFO waveform value in [-1, 1] for a given shape and (unwrapped) phase. */
 export function lfoShapeValue(shape: number, phase: number): number {
   const f = phase - Math.floor(phase) // [0,1)

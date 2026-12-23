@@ -419,7 +419,15 @@ class NativeEngine implements EngineApi {
       })
     })
 
-    clips.observeDeep(() => this.scheduleRepush())
+    clips.observeDeep(() => {
+      // a playing (or queued) clip's length changed: the playhead and note
+      // recording loop at the new length, like the audio does
+      for (const m of [...this.parts.values(), ...this.pending.values()]) {
+        const len = m.key && (clips.get(m.key)?.get('len') as number | undefined)
+        if (len) m.loopTicks = len
+      }
+      this.scheduleRepush()
+    })
     arr.observeDeep(() => this.scheduleRepush())
   }
 
@@ -820,6 +828,7 @@ class NativeEngine implements EngineApi {
   getWaveform(): Float32Array { return EMPTY_F32 }
   getPitchHz(): number { return 0 }
   lfoValue(_lfoId: string): number { return 0 }
+  envValue(_trackId: string, _envId: string): number { return 0 }
 
   // ---------------- track freeze ----------------
 

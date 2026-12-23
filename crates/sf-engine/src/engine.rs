@@ -48,6 +48,8 @@ const RNG_SEED: u64 = 0x5F3F_9A1B_2C4D_6E7F;
 struct Fired {
     track: usize,
     pitch: u8,
+    dur: f32,
+    vel: f32,
 }
 
 /// A raw-PCM preview (Bank slots, the sample browser): played straight into
@@ -445,12 +447,13 @@ impl Engine {
                 if let Some(tr) = graph.tracks.get_mut(track as usize) {
                     tr.inst.note_on(pitch, vel);
                 }
-                graph.fire_ducks(track as usize, pitch);
+                graph.fire_ducks(track as usize, pitch, None, vel);
             }
             Cmd::NoteOff { track, pitch } => {
                 if let Some(tr) = graph.tracks.get_mut(track as usize) {
                     tr.inst.note_off(pitch);
                 }
+                graph.modul.release_envs(track as usize);
             }
             Cmd::ClipLaunch { track, clip } => {
                 // While stopped, launches anchor at 0 and wait for
@@ -494,6 +497,7 @@ impl Engine {
             }
             Cmd::TransportStop => {
                 self.transport.stop();
+                graph.modul.stop_envs();
                 for tr in graph.tracks.iter_mut() {
                     tr.inst.reset();
                 }
@@ -567,7 +571,7 @@ impl Engine {
                 let bpm = graph.bpm;
 
                 // fire everything due now, collecting duck kicks
-                let mut fired: [Fired; 64] = [Fired { track: 0, pitch: 0 }; 64];
+                let mut fired: [Fired; 64] = [Fired { track: 0, pitch: 0, dur: 0.0, vel: 0.0 }; 64];
                 let mut n_fired = 0usize;
                 let mut nearest = f64::INFINITY;
                 for ti in 0..graph.tracks.len() {
@@ -582,7 +586,7 @@ impl Engine {
                                     .max(0.02) as f32;
                                 tr.inst.trigger(ev.pitch, dur, ev.vel);
                                 if n_fired < fired.len() {
-                                    fired[n_fired] = Fired { track: ti, pitch: ev.pitch };
+                                    fired[n_fired] = Fired { track: ti, pitch: ev.pitch, dur, vel: ev.vel };
                                     n_fired += 1;
                                 }
                             }
@@ -593,7 +597,7 @@ impl Engine {
                     }
                 }
                 for f in fired.iter().take(n_fired) {
-                    graph.fire_ducks(f.track, f.pitch);
+                    graph.fire_ducks(f.track, f.pitch, Some(f.dur), f.vel);
                 }
 
                 // metronome beat boundary
@@ -831,6 +835,7 @@ mod tests {
                 locked: None,
                 send: None,
                 lfos: None,
+                envs: None,
                 macros: None,
                 midifx: None,
                 auto: None,

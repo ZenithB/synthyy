@@ -8,7 +8,7 @@ import { DRUM_PADS, clamp } from '../types'
 import {
   trackById, setInstParam, setInstrument, assignKitbashLayers, assignDrumKit, addFx, removeFx, moveFx, setFxParam, setFxOn,
   setInstOut, setFxOut,
-  addLfo, removeLfo, setLfoField, addLfoTarget, removeLfoTarget, lfoTargetList,
+  addEnv, removeEnv, setEnvField, setEnvTarget, envToJSON, addLfo, removeLfo, setLfoField, addLfoTarget, removeLfoTarget, lfoTargetList,
   addMidiFx, removeMidiFx, setMidiFxParam, setMidiFxOn, midifxOf,
   ensureMacros, macrosOf, setMacroValue, addMacroTarget, removeMacroTarget, clearMacroTargets, setMacroName,
   setSamplerSample, setDrumPadSample, busList, setBusSend,
@@ -21,7 +21,7 @@ import { Knob, openMenu, beginVDrag, MenuItem, learnContext, CtlBadge } from './
 import { ctlSpec, paramRange } from '../audio/controls'
 import {
   INSTRUMENTS, EFFECTS, instSchema, fxSchema, defaultsFor, fxByGroup,
-  LFO_SHAPES, LFO_DIVS, LFO_PARAMS, MIDI_FX, midiFxSchema, mixSpec, fmtPct, fmtDb, ParamSpec,
+  LFO_SHAPES, LFO_DIVS, LFO_PARAMS, ENV_PARAMS, NoteEnv, MIDI_FX, midiFxSchema, mixSpec, fmtPct, fmtDb, ParamSpec,
   EQ7_BANDS, EQ7_FREQS, eq7BandType, RATE_MODES, RATE_SYNC_SPEC, RATE_HI_SPEC,
 } from '../audio/schema'
 import { INST_PRESETS, DRUM_KITS } from '../packs'
@@ -82,7 +82,7 @@ const targetRange = paramRange   // shared with MIDI-learned macros (audio/contr
 
 // All parameters on a track that an LFO or macro can modulate — instrument
 // params, effect params, the A/B send levels, and the MIDI-fx params.
-type ModTarget = { dest: 'inst' | 'fx' | 'lfo' | 'send' | 'macro' | 'midi'; fxId: string; pkey: string; label: string; group?: string }
+type ModTarget = { dest: 'inst' | 'fx' | 'mix' | 'lfo' | 'send' | 'macro' | 'midi'; fxId: string; pkey: string; label: string; group?: string }
 /** Menu entries for a target list; grouped params (Velcro) become submenus. */
 function targetMenu(list: ModTarget[], item: (t: ModTarget) => { label: string; fn: () => void }): MenuItem[] {
   const groups = new Map<string, MenuItem[]>()
@@ -126,6 +126,76 @@ function LfoScope({ lfoId }: { lfoId: string }) {
     if (ref.current) ref.current.style.left = `${((engine.lfoValue(lfoId) + 1) / 2) * 100}%`
   })
   return <div className="lfo-scope"><span className="lfo-scope-mid" /><div ref={ref} className="lfo-scope-dot" /></div>
+}
+
+/** The envelope's shape (one 40%-long held note), with a live level dot in the browser. */
+function EnvShapeView({ trackId, env }: { trackId: string; env: Y.Map<any> }) {
+  const c = envToJSON(env), ref = useRef<HTMLDivElement>(null)
+  const hold = Math.max(0.05, (c.a + c.h + c.d) * 1.15), total = hold + c.r * 1.05
+  const run = new NoteEnv(); run.hit(0, hold, 1)
+  const pts = Array.from({ length: 73 }, (_, i) => `${i * 2},${(27 - 24 * run.at((i / 72) * total, c)).toFixed(1)}`).join(' ')
+  useRaf(() => { if (ref.current) ref.current.style.height = `${engine.envValue(trackId, c.id!) * 100}%` }, true, 1)
+  return (
+    <div className="env-view" data-info="Envelope shape: re-triggers on every note, releases when the note ends">
+      <svg viewBox="0 0 144 28" preserveAspectRatio="none"><polyline points={pts} /></svg>
+      <div className="env-level"><div ref={ref} /></div>
+    </div>
+  )
+}
+
+function EnvCard({ trackId, track, env }: { trackId: string; track: Y.Map<any>; env: Y.Map<any> }) {
+  const id = env.get('id') as string, c = envToJSON(env), on = !!c.on
+  const num = (track.get('envs') as Y.Array<Y.Map<any>>).toArray().findIndex(e => e.get('id') === id) + 1
+  const targets: ModTarget[] = [
+    ...modTargets(track),
+    { dest: 'mix', fxId: '', pkey: 'gain', label: 'Mix · Volume' }, { dest: 'mix', fxId: '', pkey: 'pan', label: 'Mix · Pan' },
+    ...((track.get('lfos') as Y.Array<Y.Map<any>> | undefined)?.toArray() ?? []).map((l, i): ModTarget => ({ dest: 'lfo', fxId: l.get('id'), pkey: 'hz', label: `LFO ${i + 1} · Rate` })),
+    ...(macrosOf(track)?.toArray() ?? []).map((m, i): ModTarget => ({ dest: 'macro', fxId: '', pkey: String(i), label: `Macros · ${m.get('name') || `M${i + 1}`}` })),
+  ]
+  const has = new Set(c.targets.map(t => `${t.dest}|${t.fxId}|${t.pkey}`))
+  const mapMenu = (e: React.MouseEvent) => openMenu(e, [
+    ...(has.size ? [{ label: <><Icon name="close" size={11} /> Clear {has.size} mapping{has.size > 1 ? 's' : ''}</>, fn: () => c.targets.forEach(t => setEnvTarget(trackId, id, t, false)) } as const, 'sep' as const] : []),
+    ...targetMenu(targets, t => ({ label: (has.has(targetVal(t)) ? '• ' : '') + t.label, fn: () => setEnvTarget(trackId, id, { dest: t.dest, fxId: t.fxId, pkey: t.pkey }, !has.has(targetVal(t))) })),
+  ])
+  // trigger: this track's notes, or another track's (or one of its pads)
+  const isBus = track.get('kind') === 'bus', srcT = c.src ? trackById(c.src) : undefined, pitch = c.srcPitch ?? -1
+  const padOn = pitch >= 0 ? ` · ${padNamesOf(srcT ?? track)[pitch] ?? `Pad ${pitch + 1}`}` : ''
+  const srcLabel = c.src ? (srcT ? srcT.get('name') + padOn : 'missing track') : isBus ? 'choose…' : `Own notes${padOn}`
+  const srcMenu = (e: React.MouseEvent) => openMenu(e, [...(isBus ? [] : [track]), ...tracks.toArray().filter(t => t !== track && t.get('kind') !== 'bus' && t.get('kind') !== 'audio')].flatMap((t): MenuItem[] => {
+    const src = t === track ? '' : (t.get('id') as string), nm = t === track ? 'This track' : t.get('name')
+    const item = (p: number, label: string): MenuItem => ({ label: (c.src || '') === src && pitch === p ? `• ${label}` : label, fn: () => setEnvField(trackId, id, { src, srcPitch: p }, 'Envelope trigger') })
+    return t.get('kind') === 'drum'
+      ? [item(-1, `${nm} — any note`), { label: `${nm} · one pad`, items: padNamesOf(t).map((n, i) => item(i, n)) }]
+      : [item(-1, `${nm} — any note`)]
+  }))
+  const knob = (key: string) => {
+    const spec = ENV_PARAMS.find(p => p.key === key)!
+    return <Knob key={key} spec={spec} value={(env.get(key) as number) ?? spec.def} onChange={v => setEnvField(trackId, id, { [key]: v })} size={30}
+      learn={{ id: `env|${trackId}|${id}|${key}`, label: `${tname(trackId)} · Env ${num} ${spec.label.toLowerCase()}` }} />
+  }
+  return (
+    <div className={`device lfo-device env-device ${on ? '' : 'bypassed'}`}>
+      <div className="device-head">
+        <button className={`power ${on ? 'on' : ''}`} data-info="Enable / disable this envelope (right-click: MIDI learn)" onClick={() => setEnvField(trackId, id, { on: on ? 0 : 1 }, on ? 'Disable envelope' : 'Enable envelope')}
+          onContextMenu={learnContext(`envon|${trackId}|${id}`, `${tname(trackId)} · Env ${num} on/off`)}><Icon name="power" size={13} /><CtlBadge id={`envon|${trackId}|${id}`} label="" /></button>
+        <span className="device-title"><Icon name="env" size={13} /> Env {num}</span>
+        <span className="device-actions">
+          <button className="icon-btn" data-info="Remove this envelope" onClick={() => removeEnv(trackId, id)}><Icon name="close" size={11} /></button>
+        </span>
+      </div>
+      <EnvShapeView trackId={trackId} env={env} />
+      <div className="lfo-row">{['a', 'h', 'd', 's', 'r'].map(knob)}</div>
+      <div className="lfo-row">
+        {['amt', 'vel'].map(knob)}
+        <div className="env-btns">
+          <button className={`macro-label lfo-target ${has.size ? 'mapped' : ''}`} onClick={mapMenu}
+            data-info="Map this envelope to one or more parameters — • marks assigned ones; click an entry to toggle">{has.size ? `${has.size} mapped` : 'map to…'}</button>
+          <button className={`tbtn ${c.src ? 'on' : ''}`} onClick={srcMenu}
+            data-info="Which notes re-trigger the envelope: this track's, another track's, or one drum pad">{srcLabel} ▾</button>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function LfoCard({ trackId, track, lfo }: { trackId: string; track: Y.Map<any>; lfo: Y.Map<any> }) {
@@ -1033,6 +1103,11 @@ export function DeviceRack() {
       <button className="add-fx add-lfo" data-info="Add an LFO — modulate any knob on this track around its set value"
         onClick={() => addLfo(selTrackId)}>
         <Icon name="lfo" size={12} /> LFO
+      </button>
+      {(track.get('envs') as Y.Array<Y.Map<any>> | undefined)?.toArray().map(e => <EnvCard key={e.get('id')} trackId={selTrackId} track={track} env={e} />)}
+      <button className="add-fx add-lfo" data-info="Add an envelope — moves any knob on this track, re-triggered by every note"
+        onClick={() => addEnv(selTrackId)}>
+        <Icon name="env" size={12} /> Envelope
       </button>
       <MacroPanel trackId={selTrackId} track={track} />
       <SendsCard trackId={selTrackId} track={track} />

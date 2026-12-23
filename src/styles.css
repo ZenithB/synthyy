@@ -970,3 +970,10 @@ button.status-pill.midi-btn { cursor: pointer; }
 .midi-import-opt svg { flex: none; margin-top: 2px; color: var(--accent); }
 .midi-import-tempo { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--dim); }
 .out-badge { margin-left: 5px; padding: 1px 4px; border-radius: 3px; font-size: 9px; line-height: 1.3; white-space: nowrap; max-width: 64px; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--accent) 24%, var(--bg1)); color: var(--text); flex: none; }
+.env-view { display: flex; gap: 4px; height: 30px; margin-top: 5px; }
+.env-view svg { flex: 1; min-width: 0; height: 100%; background: var(--bg0); border: 1px solid var(--border); border-radius: 4px; }
+.env-view polyline { fill: none; stroke: var(--accent2); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.env-level { width: 5px; background: var(--bg0); border-radius: 3px; display: flex; align-items: flex-end; overflow: hidden; }
+.env-level > div { width: 100%; height: 0; background: var(--accent2); }
+.env-btns { display: flex; flex-direction: column; gap: 4px; min-width: 92px; }
+.env-btns .lfo-target { max-width: none; width: 100%; text-align: center; overflow: visible; }

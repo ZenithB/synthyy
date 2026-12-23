@@ -1366,6 +1366,7 @@ impl EngineGraph {
                 }
             }
             carry_fx(&mut self.tracks[ni].fx, &mut old.tracks[oi].fx);
+            self.modul.carry_envs(ni, &old.modul, oi);
             // the Feedback bus keeps its loop (delay-line contents) ringing
             if let (Some(nf), Some(of)) = (self.tracks[ni].fb.as_mut(), old.tracks[oi].fb.as_mut()) {
                 if nf.delay_samples == of.delay_samples {
@@ -1393,9 +1394,11 @@ impl EngineGraph {
     }
 
     /// A note fired on `src` — kick every duck listening to that track/pad.
-    pub fn fire_ducks(&mut self, src: usize, pitch: u8) {
+    /// and re-trigger its envelopes (`dur` None = a live key still held).
+    pub fn fire_ducks(&mut self, src: usize, pitch: u8, dur: Option<f32>, vel: f32) {
         // Kitbash layer auditions (16 + pad × 4 + layer) count as their pad
         let pad = if (16..80).contains(&pitch) { ((pitch - 16) / 4) as i32 } else { (pitch % 16) as i32 };
+        self.modul.hit_envs(src, pad, dur, vel);
         for di in 0..self.duck_map.len() {
             let r = self.duck_map[di];
             if r.src != src || (r.pitch >= 0 && r.pitch != pad) {

@@ -64,6 +64,7 @@ const ICONS: Record<string, React.ReactNode> = {
   zoomIn: <><circle cx="6.6" cy="6.6" r="3.8" /><line x1="9.5" y1="9.5" x2="14" y2="14" /><path d="M6.6 5 v3.2 M5 6.6 h3.2" /></>,
   zoomOut: <><circle cx="6.6" cy="6.6" r="3.8" /><line x1="9.5" y1="9.5" x2="14" y2="14" /><path d="M5 6.6 h3.2" /></>,
   grip: <path d="M3 6.4 H13 M3 9.6 H13" />,
+  env: <path d="M2 13 L5 3 L8 8 H11 L14 13" />,
   lfo: <><circle cx="8" cy="8" r="6" /><path d="M3.4 8 C4.5 4.6, 6 4.6, 7 8 S9.5 11.4, 10.6 8 12.6 5.4, 12.6 8" /></>,
   map: <><circle cx="8" cy="8" r="2.4" /><path d="M8 1.6 v2.2 M8 12.2 v2.2 M1.6 8 h2.2 M12.2 8 h2.2" /></>,
   duck: <path d="M2 4 V9 a2 2 0 0 0 2 2 h2 l2-7 2 7 h2 a2 2 0 0 0 2-2 V4" />,
