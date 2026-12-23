@@ -6,7 +6,7 @@
 import { BAR, STEP16, clamp } from '../types'
 import { engine } from './engine'
 import { padCountOf } from './pads'
-import { handleMidi } from './midilearn'
+import { handleMidi, midiSettings } from './midilearn'
 import { ui, setUI, toast } from '../state/store'
 import { clips, clipKey, createClip, getClipMap, addNotes, scenes, addScene, trackById, meta } from '../state/doc'
 
@@ -97,6 +97,45 @@ export function initKeyboardPiano() {
   })
 }
 
+// Performance controllers → Velcro's live MIDI params (k_* in
+// audio/velcro/params.ts), straight to the engine: playing never edits the
+// project. Returns true when the message was a controller and is done.
+const mpeNote = new Array<number>(16).fill(-1)   // MPE: the note each channel holds
+const pack = (note: number, v: number) => note + Math.min(1, Math.max(0, v)) * 0.999
+function velcroControl(tid: string, status: number, d1: number, d2: number): boolean {
+  if (trackById(tid)?.get('inst')?.get('type') !== 'velcro') return false
+  const cmd = status & 0xf0, ch = status & 0x0f
+  const live = (k: string, v: number) => engine.liveInstParam(tid, k, v)
+  // MPE lower zone: channel 1 = everyone, channels 2–16 = one note each
+  const note = midiSettings().mpe && ch > 0 ? mpeNote[ch] : -1
+  const member = midiSettings().mpe && ch > 0
+  switch (cmd) {
+    case 0x90:
+      if (d2 > 0) {
+        if (member) { mpeNote[ch] = d1; live('k_px', pack(d1, 0.5)); live('k_pz', pack(d1, 0)) }
+        return false
+      }
+      live('k_rvel', 0.5)
+      return false
+    case 0x80: live('k_rvel', d2 / 127); return false
+    case 0xe0: {
+      const v = ((d2 << 7) | d1) / 8192 - 1
+      if (member) { if (note >= 0) live('k_px', pack(note, (v + 1) / 2)) } else live('k_bend', v >= 0.9998 ? 1 : v)
+      return true
+    }
+    case 0xd0: if (member) { if (note >= 0) live('k_pz', pack(note, d1 / 127)) } else live('k_at', d1 / 127); return true
+    case 0xa0: live('k_pz', pack(d1, d2 / 127)); return true
+    case 0xb0:
+      if (member && d1 === 74) { if (note >= 0) live('k_py', pack(note, d2 / 127)); return true }
+      if (d1 === 1) live('k_wheel', d2 / 127)
+      else if (d1 === 11) live('k_expr', d2 / 127)
+      else if (d1 === 64) live('k_sus', d2 >= 64 ? 1 : 0)
+      else if (d1 === 120 || d1 === 123) { live('k_sus', 0); for (let n = 0; n < 128; n++) engine.previewOff(tid, n) }
+      return true
+  }
+  return cmd !== 0x90 && cmd !== 0x80
+}
+
 // Wire every input port (and hot-plugged ones) to feed notes into the engine,
 // and reflect "MIDI is live" in the UI.
 function wireMidiAccess(access: any) {
@@ -108,6 +147,7 @@ function wireMidiAccess(access: any) {
       const cmd = status & 0xf0
       const tid = targetTrackId()
       const pitch = tid && isDrumTrack(tid) ? clamp(d1 - 36, 0, padCountOf(trackById(tid)) - 1) : d1
+      if (tid && velcroControl(tid, status, d1, d2)) return
       if (cmd === 0x90 && d2 > 0) noteOn(pitch, d2 / 127)
       else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) noteOff(pitch)
     }

@@ -617,7 +617,7 @@ static INST_KITBASH: [ParamSpec; 432] = [
     ParamSpec { key: "p15l3_decay", label: "Pad 16 L4 Decay", min: 0.01, max: 4.0, def: 4.0, curve: Curve::Exp, int: false, steps: None, rate_switch: false },
 ];
 
-pub static INSTRUMENTS: [(&str, &[ParamSpec]); 12] = [
+pub static INSTRUMENTS: [(&str, &[ParamSpec]); 13] = [
     ("poly", &INST_POLY),
     ("duo", &INST_DUO),
     ("fm", &INST_FM),
@@ -630,6 +630,7 @@ pub static INSTRUMENTS: [(&str, &[ParamSpec]); 12] = [
     ("drum", &INST_DRUM),
     ("kitbash", &INST_KITBASH),
     ("audiobus", &INST_AUDIOBUS),
+    ("velcro", &crate::velcro_params::INST_VELCRO),
 ];
 
 static FX_EQ: [ParamSpec; 3] = [

@@ -13,7 +13,7 @@
 import * as Tone from 'tone'
 import { BAR, PPQ, Note, clamp } from '../types'
 import { exportProject, arrEndTicks, meta as docMeta, ProjectJSON, TrackJSON, ClipJSON, FxJSON } from '../state/doc'
-import { makeInstrument, makeEffect, setRateBpm, Inst, Fx, kitbashBuffers } from './devices'
+import { makeInstrument, makeEffect, setRateBpm, Inst, Fx, kitbashBuffers, loadVelcroModule } from './devices'
 import { instSchema, fxSchema, mixSpec, lfoShapeValue, LFO_DIV_TICKS, LFO_PARAMS, midiFxSchema, valueFromSpec } from './schema'
 import { applyMidiFx } from './midifx'
 import { getSampleBuffer } from './samples'
@@ -83,8 +83,8 @@ type OffTrack = {
 // Tone.PluckSynth (Karplus-Strong) throws AbortError inside an OfflineAudioContext,
 // which kills the whole render. Substitute an offline-safe plucky synth so the
 // bounce still completes; Record Output captures the real PluckSynth live.
-function makeOffInstrument(type: string, params: Record<string, number>, buf?: AudioBuffer, padBuffers?: Map<number, AudioBuffer>, layerBuffers?: Map<number, AudioBuffer>): Inst {
-  if (type !== 'pluck') return makeInstrument(type, params, buf, padBuffers, layerBuffers)
+function makeOffInstrument(type: string, params: Record<string, number>, buf?: AudioBuffer, padBuffers?: Map<number, AudioBuffer>, layerBuffers?: Map<number, AudioBuffer>, data?: Record<string, string>): Inst {
+  if (type !== 'pluck') return makeInstrument(type, params, buf, padBuffers, layerBuffers, data)
   const out = new Tone.Gain(0.9)
   const synth = new Tone.PolySynth(Tone.Synth).connect(out)
   synth.set({ oscillator: { type: 'triangle' }, envelope: { attack: 0.002, decay: 0.45, sustain: 0, release: 0.4 } })
@@ -156,8 +156,11 @@ async function registerOfflineWorklets(project: ProjectJSON, onlyTrack?: TrackJS
   const needKitbash = onlyTrack
     ? onlyTrack.inst?.type === 'kitbash'
     : project.tracks.some(t => t.inst?.type === 'kitbash')
+  const needVelcro = onlyTrack
+    ? onlyTrack.inst?.type === 'velcro'
+    : project.tracks.some(t => t.inst?.type === 'velcro')
   const needFx = all.some(f => SF_FX_TYPES.includes(f.type))
-  if (!needMb && !needGate && !needDestroyer && !needFx && need4.length === 0 && !needKitbash && !needDrive) return
+  if (!needMb && !needGate && !needDestroyer && !needFx && need4.length === 0 && !needKitbash && !needDrive && !needVelcro) return
   const ctx = Tone.getContext()
   if (!(ctx.rawContext as any)?.audioWorklet) return
   const load = async (url: string) => {
@@ -176,6 +179,7 @@ async function registerOfflineWorklets(project: ProjectJSON, onlyTrack?: TrackJS
   if (needDestroyer) await load('/sf-destroyer.js')
   for (const t of need4) await load(`/sf-${t}.js`)
   if (needKitbash) await load('/sf-kitbash.js')
+  if (needVelcro) { await loadVelcroModule(); await load('/sf-velcro.js') }
   if (needDrive) await load('/sf-drive.js')
   if (needFx) await load('/sf-fx.js')
 }
@@ -200,8 +204,8 @@ function buildOffTrack(t: TrackJSON, master: Tone.Volume, returnInputs: Tone.Ton
     padBuffers = new Map()
     for (const [k, sid] of Object.entries(t.inst.padSamples)) { const b = getSampleBuffer(sid); if (b) padBuffers.set(+k, b) }
   }
-  const layerBuffers = t.inst.type === 'kitbash' ? kitbashBuffers(t.inst.layers) : undefined
-  const inst = makeOffInstrument(t.inst.type, t.inst.params, buf, padBuffers, layerBuffers)
+  const layerBuffers = t.inst.type === 'kitbash' || t.inst.type === 'velcro' ? kitbashBuffers(t.inst.layers) : undefined
+  const inst = makeOffInstrument(t.inst.type, t.inst.params, buf, padBuffers, layerBuffers, t.inst.data)
   const fx: OffFx[] = []
   t.fx.forEach(f => {
     if (!f.on) return
@@ -247,7 +251,7 @@ function buildOffTrack(t: TrackJSON, master: Tone.Volume, returnInputs: Tone.Ton
 function resolveTarget(ot: OffTrack, dest: string, fxId: string, pkey: string) {
   if (dest === 'inst') {
     const spec = instSchema(ot.json.inst.type).params.find(s => s.key === pkey)
-    const base = ot.json.inst.params[pkey]
+    const base = ot.json.inst.params[pkey] ?? spec?.def
     if (!spec || typeof base !== 'number') return null
     return { spec, base, setter: (v: number) => ot.inst.set(pkey, v) }
   }

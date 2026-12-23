@@ -30,6 +30,7 @@ import { saveUserPreset } from '../userlib'
 import { loadBankOntoDrums } from './bankdrop'
 import { grabNote } from '../audio/bank'
 import { KitbashPanel } from './Kitbash'
+import { VelcroCard } from './velcro/VelcroWindow'
 import { learnMenuItems, LearnBadge } from './midiLearnMenu'
 import { padRouteItems, PadRouteBadge } from './padRoute'
 import { padNamesOf } from '../audio/pads'
@@ -81,12 +82,24 @@ const targetRange = paramRange   // shared with MIDI-learned macros (audio/contr
 
 // All parameters on a track that an LFO or macro can modulate — instrument
 // params, effect params, the A/B send levels, and the MIDI-fx params.
-type ModTarget = { dest: 'inst' | 'fx' | 'lfo' | 'send' | 'macro' | 'midi'; fxId: string; pkey: string; label: string }
+type ModTarget = { dest: 'inst' | 'fx' | 'lfo' | 'send' | 'macro' | 'midi'; fxId: string; pkey: string; label: string; group?: string }
+/** Menu entries for a target list; grouped params (Velcro) become submenus. */
+function targetMenu(list: ModTarget[], item: (t: ModTarget) => { label: string; fn: () => void }): MenuItem[] {
+  const groups = new Map<string, MenuItem[]>()
+  const out: MenuItem[] = []
+  for (const t of list) {
+    if (!t.group) { out.push(item(t)); continue }
+    let g = groups.get(t.group)
+    if (!g) { g = []; groups.set(t.group, g); out.push({ label: `Velcro · ${t.group}`, items: g }) }
+    g.push(item(t))
+  }
+  return out
+}
 function modTargets(track: Y.Map<any>): ModTarget[] {
   const out: ModTarget[] = []
   const instSch = instSchema(track.get('inst').get('type'))
-  instSch.params.filter(p => !p.steps).forEach(p =>
-    out.push({ dest: 'inst', fxId: '', pkey: p.key, label: `${instSch.label} · ${p.label}` }))
+  instSch.params.filter(p => !p.steps && !p.fixed).forEach(p =>
+    out.push({ dest: 'inst', fxId: '', pkey: p.key, label: p.group ? p.label : `${instSch.label} · ${p.label}`, group: p.group?.replace(/^(Env|LFO|Matrix|FX) \d+$/, '$1') }))
   ;(track.get('fx') as Y.Array<Y.Map<any>>).forEach(f => {
     const sch = fxSchema(f.get('type'))
     sch.params.filter(p => !p.steps).forEach(p =>
@@ -142,7 +155,7 @@ function LfoCard({ trackId, track, lfo }: { trackId: string; track: Y.Map<any>; 
     ...(assigned.length
       ? [{ label: <><Icon name="close" size={11} /> Clear {assigned.length} mapping{assigned.length > 1 ? 's' : ''}</>, fn: () => assigned.forEach(tg => removeLfoTarget(trackId, id, tg.dest, tg.fxId, tg.pkey)) } as const, 'sep' as const]
       : []),
-    ...allTargets.map(t => ({
+    ...targetMenu(allTargets, t => ({
       label: (assignedKeys.has(targetVal(t)) ? '• ' : '') + t.label,
       fn: () => assignedKeys.has(targetVal(t))
         ? removeLfoTarget(trackId, id, t.dest, t.fxId, t.pkey)
@@ -274,7 +287,7 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
             <option value="kitbash">Kitbash</option>
           </select>
         )}
-        {kind !== 'audio' && type !== 'kitbash' && (
+        {kind !== 'audio' && type !== 'kitbash' && type !== 'velcro' && (
           <select
             className="device-select"
             value=""
@@ -286,7 +299,7 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
           </select>
         )}
         {kind === 'audio' && <span className="device-audio-hint">audio clips · stereo · fx + sends apply</span>}
-        {kind === 'synth' && type !== 'sampler' && type !== 'ksampler' && (
+        {kind === 'synth' && type !== 'sampler' && type !== 'ksampler' && type !== 'velcro' && (
           <button className="icon-btn" data-info="Save these settings as your own preset"
             onClick={async () => {
               const name = await promptDialog('Save preset as…', `My ${schema.label}`)
@@ -297,7 +310,9 @@ function InstrumentPanel({ trackId, track }: { trackId: string; track: Y.Map<any
 
       {(type === 'sampler' || type === 'ksampler' || type === 'granular') && <SamplerControls trackId={trackId} inst={inst} />}
 
-      {type === 'kitbash' ? (
+      {type === 'velcro' ? (
+        <VelcroCard trackId={trackId} />
+      ) : type === 'kitbash' ? (
         <KitbashPanel trackId={trackId} inst={inst} />
       ) : kind === 'drum' ? (
         <div className="drum-panel"
@@ -911,7 +926,7 @@ function MacroPanel({ trackId, track }: { trackId: string; track: Y.Map<any> }) 
           // • marks assigned params; clicking an entry toggles the assignment
           const mapItems = (): MenuItem[] => [
             ...(nTargets ? [{ label: <><Icon name="close" size={11} /> Clear {nTargets} mapping{nTargets > 1 ? 's' : ''}</>, fn: () => clearMacroTargets(trackId, i) } as const, 'sep' as const] : []),
-            ...targets.map(t => ({
+            ...targetMenu(targets, t => ({
               label: (mKeys.has(targetVal(t)) ? '• ' : '') + t.label,
               fn: () => mKeys.has(targetVal(t))
                 ? removeMacroTarget(trackId, i, t.dest, t.fxId, t.pkey)

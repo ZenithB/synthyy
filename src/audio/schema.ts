@@ -2,6 +2,8 @@
 // The device rack UI, preset system and audio factories all read from here,
 // so adding a module = add a spec + a factory. No tone imports allowed.
 
+import { VELCRO_PARAMS } from './velcro/params'
+
 export type ParamSpec = {
   key: string
   label: string
@@ -14,6 +16,8 @@ export type ParamSpec = {
   menu?: boolean           // with steps: shown as a dropdown instead of a knob
   rateSwitch?: boolean     // Rate knob with Sync / Low / High modes (see RATE_* specs)
   fmt?: (v: number) => string
+  group?: string           // submenu in modulation/automation menus (Velcro)
+  fixed?: boolean          // structural: not offered as a modulation target
 }
 
 export const fmtHz = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}Hz`)
@@ -238,6 +242,8 @@ export const INSTRUMENTS: InstrumentSchema[] = [
   // tracks next to the Drum Kit; samples come from inst.layers ("pad.layer").
   { type: 'kitbash', label: 'Kitbash', icon: 'kitbash', params: kitbashParams() },
   { type: 'audiobus', label: 'Audio', icon: 'sampler', params: [] },
+  // Velcro: wavetable synth with its own popup window (src/ui/velcro, docs/VELCRO.md)
+  { type: 'velcro', label: 'Velcro', icon: 'velcro', params: VELCRO_PARAMS },
 ]
 
 // ----------------- effects -----------------
@@ -642,6 +648,7 @@ export function fxByGroup(): { group: FxGroup; items: EffectSchema[] }[] {
 }
 export function defaultsFor(specs: ParamSpec[]): Record<string, number> {
   const out: Record<string, number> = {}
+  if (specs === VELCRO_PARAMS) return out   // stored sparse: absent = default
   specs.forEach(s => { out[s.key] = s.def })
   return out
 }

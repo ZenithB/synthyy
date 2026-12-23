@@ -35,7 +35,16 @@ pub fn block_peak(l: &[f32], r: &[f32]) -> f32 {
     p
 }
 
+/// Floats in an instrument's display frame (docs/VELCRO.md "Monitor").
+pub const MONITOR: usize = 1024;
+
 pub struct MeterBank {
+    /// Instrument whose window is open (track index) and how many more frames
+    /// to publish before it lapses (each poll renews it).
+    mon_track: AtomicU32,
+    mon_ttl: AtomicU32,
+    mon_wait: AtomicU32,
+    mon: Vec<AtomicU32>,
     track_peak: Vec<AtomicU32>,
     track_rms: Vec<AtomicU32>,
     master_peak: AtomicU32,
@@ -56,9 +65,40 @@ pub struct MeterBank {
 }
 
 impl MeterBank {
+    /// Control side: watch `track`'s instrument and read its latest frame.
+    pub fn watch_monitor(&self, track: usize) -> Vec<f32> {
+        let same = self.mon_track.swap(track as u32, Ordering::Relaxed) == track as u32;
+        self.mon_ttl.store(60, Ordering::Relaxed);
+        if !same {
+            return Vec::new();
+        }
+        self.mon.iter().map(|a| f32::from_bits(a.load(Ordering::Relaxed))).collect()
+    }
+    /// Audio side: should track `i` publish a frame now (~40 Hz while watched)?
+    pub(crate) fn monitor_due(&self, i: usize, n: usize, sr: f32) -> bool {
+        if self.mon_track.load(Ordering::Relaxed) != i as u32 || self.mon_ttl.load(Ordering::Relaxed) == 0 {
+            return false;
+        }
+        let w = self.mon_wait.load(Ordering::Relaxed) + n as u32;
+        let due = w as f32 >= sr / 40.0;
+        self.mon_wait.store(if due { 0 } else { w }, Ordering::Relaxed);
+        if due {
+            self.mon_ttl.fetch_sub(1, Ordering::Relaxed);
+        }
+        due
+    }
+    pub(crate) fn set_monitor(&self, v: &[f32]) {
+        for (a, x) in self.mon.iter().zip(v) {
+            a.store(x.to_bits(), Ordering::Relaxed);
+        }
+    }
     pub fn new(tracks: usize, fx: usize) -> Self {
         let z = || AtomicU32::new(0.0f32.to_bits());
         Self {
+            mon_track: AtomicU32::new(u32::MAX),
+            mon_ttl: AtomicU32::new(0),
+            mon_wait: AtomicU32::new(0),
+            mon: (0..MONITOR).map(|_| z()).collect(),
             track_peak: (0..tracks).map(|_| z()).collect(),
             track_rms: (0..tracks).map(|_| z()).collect(),
             master_peak: z(),

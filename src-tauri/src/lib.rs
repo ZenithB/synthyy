@@ -483,6 +483,19 @@ fn clip_stop(eng: State<'_, EngineState>, track_id: String) -> Result<(), String
     Ok(())
 }
 
+/// Velcro's window: its synth's live display values (raw f32le; empty until
+/// the audio thread has published a frame). Polling keeps the watch alive.
+#[tauri::command]
+fn velcro_monitor(eng: State<'_, EngineState>, track_id: String) -> Result<tauri::ipc::Response, String> {
+    let e = eng.0.lock().map_err(|_| "engine state poisoned")?;
+    let v = e
+        .ctl
+        .as_ref()
+        .and_then(|c| c.resolver().track(&track_id).map(|t| c.meters().watch_monitor(t as usize)))
+        .unwrap_or_default();
+    Ok(tauri::ipc::Response::new(v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()))
+}
+
 #[tauri::command]
 fn note_preview(
     eng: State<'_, EngineState>,
@@ -1408,6 +1421,7 @@ pub fn run() {
             clip_launch,
             clips_launch,
             clip_stop,
+            velcro_monitor,
             note_preview,
             metronome,
             set_tempo,

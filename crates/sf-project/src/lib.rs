@@ -6,6 +6,7 @@
 pub mod loose;
 pub mod project;
 pub mod registry;
+mod velcro_params;
 
 /// Ticks per quarter note — the project-wide grid (src/types.ts).
 pub const PPQ: u32 = 96;

@@ -47,5 +47,14 @@ pub trait InstrumentDsp: Send {
     /// the instrument's main sample; drum pads use slots 0–7. Defaulted no-op
     /// so non-sampled instruments ignore it.
     fn set_sample(&mut self, _slot: u32, _buf: Option<std::sync::Arc<crate::sample::SampleBuf>>) {}
+    /// Non-numeric state (inst.data: drawn shapes, patterns…). Control path:
+    /// may allocate. Defaulted no-op.
+    fn set_data(&mut self, _key: &str, _value: &str) {}
+    /// Called once per block with the song tempo (tempo-synced instruments).
+    fn set_tempo(&mut self, _bpm: f64) {}
+    /// Live display values (Velcro's window). True = wrote `out`.
+    fn monitor_into(&mut self, _out: &mut [f32]) -> bool {
+        false
+    }
     fn reset(&mut self);
 }

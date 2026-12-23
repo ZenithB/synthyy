@@ -96,6 +96,13 @@ export interface EngineApi {
   /** 0..1 phase of the playing clip on a track, or null when none. */
   clipProgress(trackId: string): number | null
 
+  // ---- Velcro ----
+  /** Live display values of a track's Velcro (docs/VELCRO.md "Monitor"); null
+   *  when unavailable. Poll from a rAF loop while the window is open. */
+  velcroMonitor(trackId: string): Float32Array | null
+  /** Drive an instrument param without writing the document (live MIDI). */
+  liveInstParam(trackId: string, key: string, value: number): void
+
   // ---- live input ----
   previewOn(trackId: string | null, pitch: number, vel: number): void
   previewOff(trackId: string | null, pitch: number): void
@@ -104,7 +111,7 @@ export interface EngineApi {
   recordNoteOff(trackId: string, pitch: number): void
 
   // ---- auditioning (browser/library previews; never touches tracks) ----
-  audition(type: string, params: Record<string, number>): Promise<void>
+  audition(type: string, params: Record<string, number>, data?: Record<string, string>): Promise<void>
   auditionPitches(type: string, params: Record<string, number>, chords: number[][], chordDur?: number): Promise<void>
   auditionSample(sampleId: string): Promise<void>
   stopAudition(): void

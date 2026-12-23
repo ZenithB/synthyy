@@ -28,6 +28,7 @@
 // This module must stay import-safe in a plain browser: no top-level
 // __TAURI__ access — everything goes through invoke() at call time.
 
+import { vspec } from './velcro/params'
 import * as Y from 'yjs'
 import { BAR, STEP16, clamp } from '../types'
 import {
@@ -353,6 +354,7 @@ class NativeEngine implements EngineApi {
           ev.changes.keys.forEach((_c, k) => {
             const v = (ev.target as Y.Map<number>).get(k)
             if (typeof v === 'number') this.paramSet('track', tid, 'inst', k, v)
+            else if (t.get('inst')?.get('type') === 'velcro') this.paramSet('track', tid, 'inst', k, vspec(k)?.def ?? 0)   // removed = default
           })
         } else if (path[1] === 'fx' && path.length >= 4 && path[3] === 'params') {
           const fxMap = (t.get('fx') as Y.Array<Y.Map<any>>).get(path[2] as number)
@@ -710,7 +712,22 @@ class NativeEngine implements EngineApi {
 
   // ---------------- auditioning (no-op on desktop, see header) ----------------
 
-  async audition(_type: string, _params: Record<string, number>) { /* no-op */ }
+  private velcroMon = new Map<string, Float32Array>()
+  private velcroAsking = false
+  velcroMonitor(trackId: string): Float32Array | null {
+    if (this.started && !this.velcroAsking) {
+      this.velcroAsking = true
+      invoke<ArrayBuffer>('velcro_monitor', { trackId })
+        .then(b => { if (b.byteLength) this.velcroMon.set(trackId, new Float32Array(b)) })
+        .catch(() => {}).finally(() => { this.velcroAsking = false })
+    }
+    return this.velcroMon.get(trackId) ?? null
+  }
+  liveInstParam(trackId: string, key: string, value: number) {
+    if (this.started) invoke('param_set', { scope: 'track', trackId, deviceId: 'inst', key, value }).catch(() => {})
+  }
+
+  async audition(_type: string, _params: Record<string, number>, _data?: Record<string, string>) { /* no-op */ }
   async auditionPitches(_type: string, _params: Record<string, number>, _chords: number[][], _chordDur?: number) { /* no-op */ }
   private auditionId: string | null = null
   async auditionSample(sampleId: string) {

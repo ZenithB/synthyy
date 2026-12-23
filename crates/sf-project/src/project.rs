@@ -231,6 +231,9 @@ pub struct InstJSON {
     /// Kitbash layer samples: "pad.layer" → sample id (additive field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<BTreeMap<String, String>>,
+    /// Velcro: non-numeric state (drawn shapes, patterns; additive field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -19,6 +19,7 @@ No auto-deploys from this repo. **Never break the web build** — the Tauri webv
 - `src/audio/schema.ts` — device/param specs (11 instruments, 23 effects, 5 MIDI FX). Param keys are the automation/modulation address space
 - `src/state/doc.ts` — Yjs document: tracks, clips, scenes, arrangement, buses, masterFx/masterAuto, undo scope
 - `public/sf-fx.js`, `public/sf-mbdyn.js` — AudioWorklets. **These are the canonical DSP**; Tone composites are fallback/spec. Do not reintroduce Tone PitchShift's tuning fudge
+- **Velcro** (wavetable synth, `docs/VELCRO.md`) is the one device with a SINGLE DSP: Rust in `crates/sf-dsp/src/inst/velcro`, compiled to `public/velcro.wasm` for the browser. After touching it or `src/audio/velcro/params.ts` run `npm run velcro` (the web build fails if the wasm is stale). Its params are append-only and stored sparse
 - Timing: tick-based, PPQ = 96, 4/4 (`src/types.ts`)
 
 ## Hard rules

@@ -77,6 +77,13 @@ export function MidiSettings() {
         </div>
         <div className="midi-note">For on/off controls mapped to a controller button. Press flips: each press turns the control on or off (most pads and buttons). Button holds state: for buttons that light up and send on (127) / off (0) themselves. Notes always flip.</div>
 
+        <div className="midi-row">
+          <span className="midi-row-label">MPE controller</span>
+          <Seg value={s.mpe ? 'on' : 'off'} options={[['off', 'Off'], ['on', 'On']]}
+            onChange={v => setMidiSettings({ mpe: v === 'on' })} />
+        </div>
+        <div className="midi-note">For controllers that send each note on its own channel: bend, slide and pressure then act per note in Velcro. Pitch bend, mod wheel, aftertouch, expression and the sustain pedal reach Velcro either way.</div>
+
         <div className="midi-maps-head">
           <span>Mappings ({maps.length})</span>
           {maps.length > 0 && <button className="bbtn" onClick={clearAllMappings}>Clear all</button>}

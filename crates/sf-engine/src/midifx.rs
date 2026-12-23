@@ -487,6 +487,7 @@ mod tests {
                 pad_samples: None,
                 pad_names: None,
             layers: None,
+            data: None,
             },
             fx: vec![],
             gain: 0.0,

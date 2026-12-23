@@ -19,7 +19,8 @@ import {
   isAudioClip, masterFx, masterAuto, barTicks, beatTicks, timeSig,
   hasRoutedPads,
 } from '../state/doc'
-import { makeInstrument, makeEffect, setRateBpm, fxNeutral, Inst, Fx, kitbashBuffers } from './devices'
+import { vspec } from './velcro/params'
+import { makeInstrument, makeEffect, setRateBpm, fxNeutral, Inst, Fx, kitbashBuffers, loadVelcroModule } from './devices'
 import { instSchema, fxSchema, lfoShapeValue, LFO_DIV_TICKS, LFO_PARAMS, mixSpec, midiFxSchema, valueFromSpec, ParamSpec } from './schema'
 import { getSampleBuffer, onSampleReady } from './samples'
 import { clipAudioBuffer, configureAudioPlayer, audioFieldsFromMap, audioRate } from './audioclip'
@@ -407,6 +408,7 @@ class Engine implements EngineApi {
   private grabWorkletReady: Promise<void> | null = null
   private kitbashWorkletReady: Promise<void> | null = null
   private driveWorkletReady: Promise<void> | null = null
+  private velcroWorkletReady: Promise<void> | null = null
   private async ensureMbWorklet() {
     try {
       const ctx = Tone.getContext().rawContext as AudioContext
@@ -421,6 +423,7 @@ class Engine implements EngineApi {
       if (!this.grabWorkletReady) this.grabWorkletReady = ctx.audioWorklet.addModule('/sf-grab.js')
       if (!this.kitbashWorkletReady) this.kitbashWorkletReady = ctx.audioWorklet.addModule('/sf-kitbash.js')
       if (!this.driveWorkletReady) this.driveWorkletReady = ctx.audioWorklet.addModule('/sf-drive.js')
+      if (!this.velcroWorkletReady) this.velcroWorkletReady = Promise.all([ctx.audioWorklet.addModule('/sf-velcro.js'), loadVelcroModule()]).then(() => {})
       await this.mbWorkletReady
       await this.fxWorkletReady
       await this.gateWorkletReady
@@ -429,6 +432,7 @@ class Engine implements EngineApi {
       await this.grabWorkletReady
       await this.kitbashWorkletReady
       await this.driveWorkletReady
+      await this.velcroWorkletReady
     } catch { /* best-effort; devices degrade to passthrough/Tone if unavailable */ }
   }
 
@@ -568,7 +572,7 @@ class Engine implements EngineApi {
         const ity = it.get('type')
         if ((ity === 'sampler' || ity === 'ksampler' || ity === 'granular') && it.get('sampleId') === id) {
           this.scheduleRebuildTrack(t.get('id'))
-        } else if (it.get('type') === 'drum' || it.get('type') === 'kitbash') {
+        } else if (it.get('type') === 'drum' || it.get('type') === 'kitbash' || it.get('type') === 'velcro') {
           const ps = it.get(it.get('type') === 'drum' ? 'padSamples' : 'layers') as Y.Map<string> | undefined
           let used = false
           ps?.forEach(v => { if (v === id) used = true })
@@ -631,7 +635,8 @@ class Engine implements EngineApi {
   private resolveTarget(t: Y.Map<any>, rec: BuiltTrack, dest: string, fxId: string, pkey: string) {
     if (dest === 'inst') {
       const spec = instSchema(t.get('inst').get('type')).params.find(s => s.key === pkey)
-      const base = (t.get('inst').get('params') as Y.Map<number>).get(pkey)
+      // Velcro stores only non-default values: absent = the spec's default
+      const base = (t.get('inst').get('params') as Y.Map<number>).get(pkey) ?? spec?.def
       if (!spec || typeof base !== 'number') return null
       return { spec, base, setter: (v: number) => rec.inst.set(pkey, v) }
     }
@@ -1259,12 +1264,12 @@ class Engine implements EngineApi {
         ps.forEach((sid, k) => { const b = getSampleBuffer(sid); if (b) padBuffers!.set(+k, b) })
       }
     }
-    const layerBuffers = !isFrozenTrack && it.get('type') === 'kitbash'
+    const layerBuffers = !isFrozenTrack && (it.get('type') === 'kitbash' || it.get('type') === 'velcro')
       ? kitbashBuffers((it.get('layers') as Y.Map<string> | undefined)?.toJSON())
       : undefined
     const inst = isFrozenTrack
       ? makeInstrument('audiobus', {})
-      : makeInstrument(it.get('type'), (it.get('params') as Y.Map<number>).toJSON(), buf, padBuffers, layerBuffers)
+      : makeInstrument(it.get('type'), (it.get('params') as Y.Map<number>).toJSON(), buf, padBuffers, layerBuffers, (it.get('data') as Y.Map<string> | undefined)?.toJSON())
     const fx = this.buildFxList(t, tid, isFrozenTrack)
     // Stereo-preserving strip: pan → volume. We use a RAW StereoPannerNode
     // because Tone.Panner (like Tone.Channel) downmixes stereo input to mono —
@@ -1729,7 +1734,10 @@ class Engine implements EngineApi {
           ev.changes.keys.forEach((_c, key) => {
             const v = (ev.target as Y.Map<number>).get(key)
             if (typeof v === 'number') rec.inst.set(key, v)
+            else if ((t.get('inst') as Y.Map<any>).get('type') === 'velcro') rec.inst.set(key, vspec(key)?.def ?? 0)   // removed = default
           })
+        } else if (path[2] === 'data' && rec.inst.setData) {
+          ev.changes.keys.forEach((_c, key) => rec.inst.setData!(key, (ev.target as Y.Map<string>).get(key) ?? ''))
         } else if (path.length === 2) {
           // direct keys on the instrument map: 'out' is a live gain, everything
           // else (type / sampleId / params swap) needs a rebuild
@@ -1737,6 +1745,9 @@ class Engine implements EngineApi {
           ev.changes.keys.forEach((_c, key) => {
             if (key === 'out') rec.instOut.volume.rampTo((t.get('inst') as Y.Map<any>).get('out') ?? 0, 0.03)
             else if (key === 'kbSnaps') { /* stored snapshots: no audio change */ }
+            else if (key === 'data' && rec.inst.setData) {   // first drawn shape creates the map
+              ((t.get('inst') as Y.Map<any>).get('data') as Y.Map<string> | undefined)?.forEach((v, k) => rec.inst.setData!(k, v))
+            }
             else rebuild = true
           })
           if (rebuild) structural.add(tid)
@@ -2735,6 +2746,9 @@ class Engine implements EngineApi {
 
   // ---------------- live input: monitor / record / audition ----------------
 
+  velcroMonitor(trackId: string): Float32Array | null { return this.built.get(trackId)?.inst.monitor?.() ?? null }
+  liveInstParam(trackId: string, key: string, value: number) { this.built.get(trackId)?.inst.set(key, value) }
+
   previewOn(trackId: string | null, p: number, vel: number) {
     if (!this.started || !trackId) return
     this.built.get(trackId)?.inst.noteOn(p, vel)
@@ -2977,9 +2991,9 @@ class Engine implements EngineApi {
   }
 
   /** Quick preset audition from the browser, without touching any track. */
-  async audition(type: string, params: Record<string, number>) {
+  async audition(type: string, params: Record<string, number>, data?: Record<string, string>) {
     await this.ensureStarted()
-    const inst = makeInstrument(type, params)
+    const inst = makeInstrument(type, params, undefined, undefined, undefined, data)
     inst.out.connect(this.master)
     const now = Tone.now()
     if (type === 'drum') {

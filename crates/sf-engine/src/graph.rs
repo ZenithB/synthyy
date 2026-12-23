@@ -579,6 +579,8 @@ pub struct EngineGraph {
     /// routed pads that skip the master chain (summed in before the limiter)
     post_l: Vec<f32>,
     post_r: Vec<f32>,
+    /// scratch for the watched instrument's display values
+    mon: Vec<f32>,
     tmp_l: Vec<f32>,
     tmp_r: Vec<f32>,
     pub meters: Arc<MeterBank>,
@@ -849,7 +851,7 @@ pub fn build_graph_full(
             }
         }
         // kitbash: inst.layers "pad.layer" → slot pad × 4 + layer
-        if t.inst.r#type == "kitbash" {
+        if matches!(t.inst.r#type.as_str(), "kitbash" | "velcro") {
             if let Some(ls) = &t.inst.layers {
                 for (k, sid) in ls {
                     let Some((p, l)) = k.split_once('.') else { continue };
@@ -863,6 +865,10 @@ pub fn build_graph_full(
                 }
             }
         }
+        for (k, v) in t.inst.data.iter().flatten() {
+            inst.set_data(k, v);
+        }
+        inst.set_tempo(bpm);
         let ip = inst_params(&t.inst.r#type);
         for (pi, spec) in ip.iter().enumerate() {
             resolver.insert_param(
@@ -1087,11 +1093,17 @@ pub fn build_graph_full(
         }
         let pad_bufs = || if pad_mask != 0 { vec![vec![0.0; MAX_BLOCK]; MAX_PADS] } else { Vec::new() };
         let inst_sig = sig_of(
-            &format!("{}|{:?}|{:?}|{:?}", t.inst.r#type, t.inst.sample_id, t.inst.pad_samples, t.inst.layers),
+            &format!("{}|{:?}|{:?}|{:?}|{:?}", t.inst.r#type, t.inst.sample_id, t.inst.pad_samples, t.inst.layers, t.inst.data),
             &sample_ptrs,
         );
         let inst_vals: Vec<Option<f32>> =
-            ip.iter().map(|sp| t.inst.params.get(sp.key).map(|v| *v as f32)).collect();
+            // Velcro stores only non-default values: absent = the default
+            ip.iter()
+                .map(|sp| {
+                    let v = t.inst.params.get(sp.key).map(|v| *v as f32);
+                    if t.inst.r#type == "velcro" { v.or(Some(sp.def)) } else { v }
+                })
+                .collect();
         tracks.push(TrackNode {
             is_bus: bus,
             inst,
@@ -1237,6 +1249,7 @@ pub fn build_graph_full(
         mix_r: vec![0.0; MAX_BLOCK],
         post_l: vec![0.0; MAX_BLOCK],
         post_r: vec![0.0; MAX_BLOCK],
+        mon: vec![0.0; crate::meters::MONITOR],
         tmp_l: vec![0.0; MAX_BLOCK],
         tmp_r: vec![0.0; MAX_BLOCK],
         meters,
@@ -1482,6 +1495,7 @@ impl EngineGraph {
                 } else {
                     self.tmp_l[..n].fill(0.0);
                     self.tmp_r[..n].fill(0.0);
+                    tr.inst.set_tempo(bpm);
                     if tr.pad_mask != 0 {
                         for p in 0..MAX_PADS {
                             if tr.pad_mask & (1 << p) != 0 {
@@ -1498,6 +1512,9 @@ impl EngineGraph {
                         );
                     } else {
                         tr.inst.process(&mut self.tmp_l[..n], &mut self.tmp_r[..n]);
+                    }
+                    if self.meters.monitor_due(i, n, self.sample_rate) && tr.inst.monitor_into(&mut self.mon) {
+                        self.meters.set_monitor(&self.mon);
                     }
                     let tps = bpm / 60.0 * PPQ as f64 / self.sample_rate.max(1.0) as f64;
                     tr.render_audio(

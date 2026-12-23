@@ -75,6 +75,10 @@ export type Inst = {
   /** Drum Kit / Kitbash: send pad i to routes[i] instead of `out` (null =
    *  back into the track). The routed signal leaves the track entirely. */
   routePads?: (routes: (Tone.ToneAudioNode | null)[]) => void
+  /** Velcro: non-numeric state (drawn shapes, patterns), applied live. */
+  setData?: (key: string, value: string) => void
+  /** Velcro: latest display values; asking requests the next frame. */
+  monitor?: () => Float32Array | null
 }
 
 // ---- switchable Rate knobs (Sync / Low / High) ----
@@ -518,6 +522,7 @@ function makeKitbash(p: Record<string, number>, layerBuffers?: Map<number, Audio
       processorOptions: { init: p },
     }) as unknown as AudioWorkletNode
     Tone.connect(node as unknown as Tone.ToneAudioNode, out)
+    trackOffline(node)
     layerBuffers?.forEach((buf, slot) => {
       const l = buf.getChannelData(0).slice()
       const r = buf.numberOfChannels > 1 ? buf.getChannelData(1).slice() : null
@@ -546,6 +551,83 @@ function makeKitbash(p: Record<string, number>, layerBuffers?: Map<number, Audio
       }
       node.port.postMessage({ route: mask })
     },
+  }
+}
+
+// ---- export sync ----
+// Kitbash and Velcro get their samples and notes as port messages. An offline
+// render can start (and even finish) before the worklet thread has taken them
+// off the port, which lost notes at random. So: once everything is posted,
+// ping every worklet and only start rendering when they have all answered.
+const offlinePorts = new WeakMap<object, MessagePort[]>()
+function trackOffline(node: AudioWorkletNode) {
+  const raw = Tone.getContext().rawContext as any
+  if (!raw?.constructor?.name?.includes('Offline')) return
+  let ports = offlinePorts.get(raw)
+  if (!ports) {
+    offlinePorts.set(raw, ports = [])
+    const start = raw.startRendering.bind(raw)
+    raw.startRendering = async () => {
+      await Promise.all(ports!.map(p => new Promise<void>(ok => {
+        const t = setTimeout(ok, 4000)   // never hang an export
+        p.onmessage = e => { if (e.data?.pong) { clearTimeout(t); ok() } }
+        p.postMessage({ ping: 1 })
+      })))
+      return start()
+    }
+  }
+  ports.push(node.port)
+}
+
+// Velcro (docs/VELCRO.md): the Rust synth compiled to WebAssembly, hosted by
+// the sf-velcro worklet. The compiled module is shared by every instance.
+let velcroModule: WebAssembly.Module | null = null
+let velcroLoading: Promise<void> | null = null
+export function loadVelcroModule(): Promise<void> {
+  velcroLoading ??= fetch('/velcro.wasm')
+    .then(r => r.arrayBuffer()).then(b => WebAssembly.compile(b)).then(m => { velcroModule = m })
+    .catch(e => { velcroLoading = null; console.error('Velcro engine failed to load', e) })
+  return velcroLoading
+}
+
+function makeVelcro(p: Record<string, number>, buffers?: Map<number, AudioBuffer>, data?: Record<string, string>): Inst {
+  const out = new Tone.Gain(1)
+  const ctx = Tone.getContext()
+  const offline = ctx.rawContext?.constructor?.name?.includes('Offline')
+  let node: AudioWorkletNode | null = null
+  let mon: Float32Array | null = null, asked = 0
+  if (velcroModule) try {
+    node = ctx.createAudioWorkletNode('sf-velcro', {
+      numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+      processorOptions: { module: velcroModule, init: p, data: data ?? {}, bpm: rateBpm },
+    }) as unknown as AudioWorkletNode
+    Tone.connect(node as unknown as Tone.ToneAudioNode, out)
+    node.port.onmessage = e => { mon = e.data; asked = 0 }
+    trackOffline(node)
+    buffers?.forEach((buf, slot) => {
+      const l = buf.getChannelData(0).slice()
+      const r = buf.numberOfChannels > 1 ? buf.getChannelData(1).slice() : null
+      node!.port.postMessage({ sample: { slot, l, r, sr: buf.sampleRate } }, r ? [l.buffer, r.buffer] : [l.buffer])
+    })
+  } catch (e) { console.warn('Velcro could not start', e); node = null }
+  const send = (m: unknown) => node?.port.postMessage(m)
+  const tempo = () => send({ bpm: rateBpm })
+  if (!offline) rateFns.add(tempo)
+  return {
+    out,
+    // offline, the clock runs ahead of the render: stamp each change with the
+    // offline time so automation and LFOs land where they belong
+    set: (k, v) => send({ k, v, t: offline ? ctx.currentTime : 0 }),
+    noteOn: (pp, vel) => send({ on: pp, v: vel }),
+    noteOff: pp => send({ off: pp }),
+    trigger: (pp, dur, time, vel) => send({ trig: pp, d: dur, v: vel, t: time }),
+    setData: (k, v) => send({ data: k, v }),
+    monitor: () => {
+      const now = performance.now()
+      if (!asked || now - asked > 500) { asked = now; send({ mon: true }) }
+      return mon
+    },
+    dispose: () => { rateFns.delete(tempo); try { node?.disconnect(); node?.port.close() } catch { /* ok */ } out.dispose() },
   }
 }
 
@@ -741,7 +823,7 @@ function makeAudioBus(): Inst {
   return { out: bus, set: () => {}, noteOn: () => {}, noteOff: () => {}, trigger: () => {}, dispose: () => bus.dispose() }
 }
 
-export function makeInstrument(type: string, params: Record<string, number>, buffer?: AudioBuffer, padBuffers?: Map<number, AudioBuffer>, layerBuffers?: Map<number, AudioBuffer>): Inst {
+export function makeInstrument(type: string, params: Record<string, number>, buffer?: AudioBuffer, padBuffers?: Map<number, AudioBuffer>, layerBuffers?: Map<number, AudioBuffer>, data?: Record<string, string>): Inst {
   switch (type) {
     case 'fm': return makeFm(params)
     case 'mono': return makeMono(params)
@@ -754,6 +836,7 @@ export function makeInstrument(type: string, params: Record<string, number>, buf
     case 'audiobus': return makeAudioBus()
     case 'drum': return makeDrum(params, padBuffers)
     case 'kitbash': return makeKitbash(params, layerBuffers)
+    case 'velcro': return makeVelcro(params, layerBuffers, data)
     default: return makePoly(params)
   }
 }

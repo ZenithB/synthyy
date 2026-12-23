@@ -30,7 +30,7 @@ export function autoTargets(trackId: string | null): AutoTarget[] {
   // the Feedback bus's locked self-send (the ↺ loop level) is automatable
   if (t.get('send') === 'F') out.push({ key: 'send||F', label: 'Feedback send' })
   if (t.get('kind') !== 'drum' && t.get('kind') !== 'bus' && t.get('kind') !== 'audio') {
-    instSchema(t.get('inst').get('type')).params.filter(p => !p.steps).forEach(p =>
+    instSchema(t.get('inst').get('type')).params.filter(p => !p.steps && !p.fixed).forEach(p =>
       out.push({ key: `inst||${p.key}`, label: `Inst · ${p.label}` }))
   }
   ;(t.get('fx') as any).forEach((f: any) => {

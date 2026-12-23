@@ -81,6 +81,7 @@ class Kitbash extends AudioWorkletProcessor {
     this.port.onmessage = e => {
       const d = e.data
       if (d.trig) this.enqueue(d.trig)
+      else if (d.ping) this.port.postMessage({ pong: 1 })   // exports: everything posted before this has been handled
       else if (d.sample) this.setSample(d.sample)
       else if ('route' in d) this.route = d.route | 0
       else if (d.init) for (const k in d.init) this.setParam(k, d.init[k])

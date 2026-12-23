@@ -72,7 +72,7 @@ export type MidiFxJSON = { id?: string; type: string; on: boolean; params: Recor
 export type ReturnJSON = { id?: string; name: string; fxType: string; params: Record<string, number>; gain: number }
 export type TrackJSON = {
   id?: string; name: string; color: number; kind: TrackKind
-  inst: { type: string; params: Record<string, number>; sampleId?: string; sampleName?: string; out?: number; padSamples?: Record<string, string>; padNames?: Record<string, string>; layers?: Record<string, string>; layerNames?: Record<string, string>; kbSnaps?: Record<string, Record<string, number>> }
+  inst: { type: string; params: Record<string, number>; sampleId?: string; sampleName?: string; out?: number; padSamples?: Record<string, string>; padNames?: Record<string, string>; layers?: Record<string, string>; layerNames?: Record<string, string>; kbSnaps?: Record<string, Record<string, number>>; data?: Record<string, string> }
   fx: FxJSON[]
   gain: number; pan: number; mute: boolean; solo: boolean
   sendA?: number; sendB?: number
@@ -237,6 +237,7 @@ function yTrack(t: TrackJSON) {
     inst.set('layerNames', lnm)
   }
   if (t.inst.kbSnaps && Object.keys(t.inst.kbSnaps).length) inst.set('kbSnaps', t.inst.kbSnaps)
+  if (t.inst.data && Object.keys(t.inst.data).length) inst.set('data', yStrMap(t.inst.data))
   m.set('inst', inst)
   const fxArr = new Y.Array<Y.Map<any>>()
   fxArr.push(t.fx.map(yFx))
@@ -459,6 +460,64 @@ export function setTrackMix(trackId: string, patch: Partial<{ gain: number; pan:
     const t = trackById(trackId)
     if (!t) return
     for (const [k, v] of Object.entries(patch)) t.set(k, v)
+  })
+}
+
+function yStrMap(o: Record<string, string>) {
+  const m = new Y.Map<string>()
+  for (const [k, v] of Object.entries(o)) m.set(k, v)
+  return m
+}
+
+// ---- Velcro (wavetable synth): non-numeric state + sample slots, all additive ----
+// inst.data: string map (drawn LFOs, remap graphs, arp patterns… keys in
+// audio/velcro/params.ts). Samples share Kitbash's inst.layers map.
+const velcroInst = (trackId: string) => {
+  const it = trackById(trackId)?.get('inst') as Y.Map<any> | undefined
+  return it?.get('type') === 'velcro' ? it : undefined
+}
+export const instData = (trackId: string, key: string): string =>
+  ((velcroInst(trackId)?.get('data') as Y.Map<string> | undefined)?.get(key)) ?? ''
+/** '' removes the key (back to the default). */
+export function setInstData(trackId: string, key: string, value: string, label = 'Edit Velcro') {
+  mutate(label, () => {
+    const it = velcroInst(trackId); if (!it) return
+    let m = it.get('data') as Y.Map<string> | undefined
+    if (!m) { m = new Y.Map<string>(); it.set('data', m) }
+    if (value) m.set(key, value); else m.delete(key)
+  })
+}
+/** Put a sample on a layer key ("pad.layer"); null clears it. */
+export function setInstLayer(trackId: string, layerKey: string, sampleId: string | null, name = '') {
+  mutate('Velcro sample', () => {
+    const it = velcroInst(trackId); if (!it) return
+    for (const [k, v] of [['layers', sampleId], ['layerNames', sampleId ? name : null]] as const) {
+      let m = it.get(k) as Y.Map<string> | undefined
+      if (!m) { m = new Y.Map<string>(); it.set(k, m) }
+      if (v !== null) m.set(layerKey, v); else m.delete(layerKey)
+    }
+  })
+}
+/** Several params in one undo step; a value equal to undefined resets (deletes) it. */
+export function patchInstParams(trackId: string, patch: Record<string, number | undefined>, label = 'Edit Velcro') {
+  mutate(label, () => {
+    const pm = trackById(trackId)?.get('inst')?.get('params') as Y.Map<number> | undefined; if (!pm) return
+    for (const [k, v] of Object.entries(patch)) { if (v === undefined) pm.delete(k); else pm.set(k, v) }
+  })
+}
+/** Replace the whole patch (preset load) in one undo step. */
+export function loadVelcroPatch(trackId: string, patch: { params: Record<string, number>; data?: Record<string, string>; layers?: Record<string, string>; layerNames?: Record<string, string> }, label = 'Load preset') {
+  mutate(label, () => {
+    const t = trackById(trackId); if (!t) return
+    const inst = new Y.Map<any>()
+    inst.set('type', 'velcro')
+    const pm = new Y.Map<number>()
+    for (const [k, v] of Object.entries(patch.params)) pm.set(k, v)
+    inst.set('params', pm)
+    inst.set('out', (t.get('inst') as Y.Map<any>)?.get('out') ?? 0)
+    if (patch.data) inst.set('data', yStrMap(patch.data))
+    if (patch.layers) { inst.set('layers', yStrMap(patch.layers)); inst.set('layerNames', yStrMap(patch.layerNames ?? {})) }
+    t.set('inst', inst)
   })
 }
 
@@ -1524,6 +1583,8 @@ export function exportProject(): ProjectJSON {
       }
       const snaps = inst.get('kbSnaps') as Record<string, Record<string, number>> | undefined
       if (snaps && Object.keys(snaps).length) instJson.kbSnaps = snaps
+      const dm = inst.get('data') as Y.Map<string> | undefined
+      if (dm && dm.size) instJson.data = Object.fromEntries(dm.entries())
       const lfos = (t.get('lfos') as Y.Array<Y.Map<any>> | undefined)?.toArray().map(l => ({
         id: l.get('id'), on: l.get('on'), shape: l.get('shape'), sync: l.get('sync'), rate: l.get('rate'),
         hz: l.get('hz'), depth: l.get('depth'), phase: l.get('phase'), dest: l.get('dest'), fxId: l.get('fxId'), pkey: l.get('pkey'),

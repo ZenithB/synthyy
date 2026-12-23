@@ -816,6 +816,7 @@ mod tests {
                     pad_samples: None,
                     pad_names: None,
             layers: None,
+            data: None,
                 },
                 fx: vec![],
                 gain: 0.0,
@@ -967,6 +968,7 @@ mod tests {
                 pad_samples: None,
                 pad_names: None,
             layers: None,
+            data: None,
             };
             t.fx = vec![];
             t.output = Some(output.into());

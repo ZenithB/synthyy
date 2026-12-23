@@ -97,9 +97,11 @@ export type MidiSettings = {
   /** controller buttons that send CC: 'momentary' (each press flips the
    *  control) or 'latch' (the button holds its own state: 127 on, 0 off) */
   ccButtons: 'momentary' | 'latch'
+  /** the controller sends MPE (one channel per note: per-note bend, slide, pressure) */
+  mpe: boolean
 }
 const SET_KEY = 'sf-midi-settings-v1'
-const DEFAULTS: MidiSettings = { poly: true, retrigger: 'overlap', velocity: true, ccButtons: 'momentary' }
+const DEFAULTS: MidiSettings = { poly: true, retrigger: 'overlap', velocity: true, ccButtons: 'momentary', mpe: false }
 let settings: MidiSettings = (() => {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SET_KEY) || '{}') } } catch { return { ...DEFAULTS } }
 })()

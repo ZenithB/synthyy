@@ -37,6 +37,7 @@ export type UIState = {
   helpOpen: boolean
   audioSettingsOpen: boolean
   midiSettingsOpen: boolean
+  velcroTrackId: string | null   // Velcro's popup window: the track it edits
   perfMonitorOpen: boolean
   feedbackPrompt: { msg: string; apply: () => void } | null
   userName: string
@@ -90,6 +91,7 @@ export const ui: UIState = {
   helpOpen: false,
   audioSettingsOpen: false,
   midiSettingsOpen: false,
+  velcroTrackId: null,
   perfMonitorOpen: false,
   feedbackPrompt: null,
   userName: savedName || randomName(),

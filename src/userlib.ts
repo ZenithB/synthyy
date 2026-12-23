@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from 'react'
 
-export type UserPreset = { name: string; type: string; params: Record<string, number> }
+export type UserPreset = { name: string; type: string; params: Record<string, number>; data?: Record<string, string> }
 
 const PKEY = 'sf-user-presets'
 const FKEY = 'sf-favorites'

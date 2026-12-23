@@ -49,6 +49,7 @@ use sf_dsp::make_effect;
 use sf_dsp::util::lfo_shape_value;
 use sf_project::project::{clip_key, AutoPoint, FxJSON, ProjectJSON, SendBus};
 use sf_project::registry::{fx_params, inst_params, ParamSpec};
+
 use sf_project::BAR;
 
 use crate::command::{
@@ -291,7 +292,7 @@ impl<'a> Builder<'a> {
                 let specs = inst_params(&t.inst.r#type);
                 let pi = specs.iter().position(|s| s.key == pkey)?;
                 let s = &specs[pi];
-                let base = *t.inst.params.get(pkey)? as f32;
+                let base = inst_base(t, pkey)?;
                 Some((ti as u16, SLOT_INST, pi as u16, s.min, s.max, s.is_log(), base))
             }
             "mix" => {
@@ -822,6 +823,16 @@ impl EngineGraph {
     }
 }
 
+/// Saved instrument value. Velcro stores only non-default ones, so an absent
+/// param means the spec's default there.
+fn inst_base(t: &sf_project::project::TrackJSON, pkey: &str) -> Option<f32> {
+    let v = t.inst.params.get(pkey).map(|v| *v as f32);
+    if v.is_none() && t.inst.r#type == "velcro" {
+        return inst_params("velcro").iter().find(|s| s.key == pkey).map(|s| s.def);
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -943,6 +954,7 @@ mod tests {
                     pad_samples: None,
                     pad_names: None,
             layers: None,
+            data: None,
                 },
                 fx: vec![],
                 gain: 0.0,
@@ -1092,6 +1104,7 @@ mod tests {
                         pad_samples: None,
                         pad_names: None,
             layers: None,
+            data: None,
                     },
                     fx: vec![],
                     gain: 0.0,

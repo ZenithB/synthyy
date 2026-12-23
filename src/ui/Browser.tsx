@@ -356,7 +356,7 @@ export function Browser() {
       body: () => userPresets.map(p => (
         <div key={p.name} className="bitem" draggable
           onDragStart={e => e.dataTransfer.setData('stg/preset', p.name)}
-          onClick={() => engine.audition(p.type, p.params)}
+          onClick={() => engine.audition(p.type, p.params, p.data)}
           onDoubleClick={() => applyPreset({ name: p.name, cat: 'User', type: p.type, params: p.params })}
           data-info="Your saved preset · double-click to load · ✕ to delete">
           <span className="bitem-icon"><Icon name={instSchema(p.type).icon} size={12} /></span>{p.name}
@@ -369,7 +369,7 @@ export function Browser() {
       body: () => favPresets.map(p => (
         <div key={p.name} className="bitem" draggable
           onDragStart={e => e.dataTransfer.setData('stg/preset', p.name)}
-          onClick={() => engine.audition(p.type, p.params)}
+          onClick={() => engine.audition(p.type, p.params, p.data)}
           onDoubleClick={() => applyPreset(p)}
           data-info="Click: audition · Double-click: load">
           <span className="bitem-icon"><Icon name={instSchema(p.type).icon} size={12} /></span>{p.name}
@@ -388,7 +388,7 @@ export function Browser() {
           {presets.filter(p => p.cat === cat).map(p => (
             <div key={p.name} className="bitem" draggable
               onDragStart={e => e.dataTransfer.setData('stg/preset', p.name)}
-              onClick={() => engine.audition(p.type, p.params)}
+              onClick={() => engine.audition(p.type, p.params, p.data)}
               onDoubleClick={() => applyPreset(p)}
               data-info="Click: audition · Double-click: load to selected track · Drag onto a track">
               <span className="bitem-icon"><Icon name={instSchema(p.type).icon} size={12} /></span>{p.name}

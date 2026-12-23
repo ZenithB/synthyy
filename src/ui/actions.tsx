@@ -5,7 +5,7 @@ import * as Y from 'yjs'
 import { ClipRef, CLIP_COLORS, BAR, clamp } from '../types'
 import {
   addTrack, addScene, clipKey, clips, duplicateClipTo, getClipMap, clipToJSON,
-  jsonToClipMap, loadProject, mutate, scenes, setInstrument, trackById, ClipJSON, TrackJSON,
+  jsonToClipMap, loadProject, mutate, scenes, setInstrument, loadVelcroPatch, trackById, ClipJSON, TrackJSON,
   addAudioTrack, createAudioClip, addBusTrack, addFeedbackChunk, tracks, busCanReach, setTrackOutput, setBusSend,
   setTrackColor, duplicateTrack, moveTrack, removeTrack, assignDrumKit, addArrClip, arr, id8,
   splitArrClip,
@@ -282,7 +282,7 @@ export function addSynthTrack(preset?: InstPreset): string {
     name: preset?.name ?? 'Synth',
     color: nextColor(),
     kind: 'synth',
-    inst: preset ? { type: preset.type, params: { ...preset.params } } : { type: 'poly', params: { ...DEFAULT_PROJECT.tracks[3].inst.params } },
+    inst: preset ? { type: preset.type, params: { ...preset.params }, ...(preset.data ? { data: { ...preset.data } } : {}) } : { type: 'poly', params: { ...DEFAULT_PROJECT.tracks[3].inst.params } },
     fx: [], gain: -3, pan: 0, mute: false, solo: false,
   }
   const id = addTrack(t)
@@ -474,7 +474,8 @@ export function attemptBusSend(trackId: string, busId: string, level: number) {
 export function applyPreset(preset: InstPreset) {
   const t = ui.selTrackId ? trackById(ui.selTrackId) : undefined
   if (t && t.get('kind') === 'synth' && ui.selTrackId) {
-    setInstrument(ui.selTrackId, preset.type, { ...preset.params }, `Preset: ${preset.name}`)
+    if (preset.type === 'velcro') loadVelcroPatch(ui.selTrackId, preset, `Preset: ${preset.name}`)
+    else setInstrument(ui.selTrackId, preset.type, { ...preset.params }, `Preset: ${preset.name}`)
     toast(`Loaded "${preset.name}"`)
   } else {
     addSynthTrack(preset)

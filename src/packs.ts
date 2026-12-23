@@ -2,6 +2,7 @@
 // the default project and the demo song. Pure data — presets only list what
 // they override on top of the schema defaults.
 
+import { VELCRO_PRESETS } from './audio/velcro/presets'
 import { Note, BAR, STEP16 } from './types'
 import { NOTE_NAMES } from './theory'
 import { defaultsFor, instSchema } from './audio/schema'
@@ -54,7 +55,7 @@ const preset = (type: string, over: Record<string, number>) => ({ type, params: 
 // =====================================================================
 // INSTRUMENT PRESETS (~50)
 // =====================================================================
-export type InstPreset = { name: string; cat: string; type: string; params: Record<string, number> }
+export type InstPreset = { name: string; cat: string; type: string; params: Record<string, number>; data?: Record<string, string> }
 
 export const INST_PRESETS: InstPreset[] = [
   // ---- Leads ----
@@ -113,6 +114,8 @@ export const INST_PRESETS: InstPreset[] = [
   { name: 'Gamelan', cat: 'Bell', ...preset('fm', { harm: 5.1, modIdx: 12, attack: 0.001, decay: 1.1, sustain: 0, release: 1.6 }) },
   { name: 'Music Box', cat: 'Bell', ...preset('fm', { harm: 4, modIdx: 6, attack: 0.001, decay: 0.7, sustain: 0, release: 1 }) },
   { name: 'Tubular Hit', cat: 'Bell', ...preset('fm', { harm: 3, modIdx: 15, attack: 0.002, decay: 1.6, sustain: 0, release: 2 }) },
+  // ---- Velcro (wavetable synth) ----
+  ...VELCRO_PRESETS.map(p => ({ name: p.name, cat: `Velcro ${p.cat}`, type: 'velcro', params: p.params, data: p.data })),
 ]
 
 // =====================================================================

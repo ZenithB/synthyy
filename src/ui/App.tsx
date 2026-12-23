@@ -10,6 +10,7 @@ import { AudioEditor } from './AudioEditor'
 import { DeviceRack } from './DeviceRack'
 import { BankPanel, grabHotkey } from './BankPanel'
 import { MidiSettings } from './MidiSettings'
+import { VelcroWindow } from './velcro/VelcroWindow'
 import { Toasts, UndoPanel, CommandPalette, ShareDialog, HelpModal, ChatPanel, Onboard, StatusBar, AudioErrorBanner, FeedbackModal } from './panels'
 import { Dialogs } from './dialogs'
 import { AudioSettings } from './AudioSettings'
@@ -235,6 +236,7 @@ export function App() {
       <HelpModal />
       <AudioSettings />
       <MidiSettings />
+      <VelcroWindow />
       <MidiImportDialog />
       <PerfMonitor />
       <FeedbackModal />
