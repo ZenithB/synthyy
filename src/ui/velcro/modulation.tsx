@@ -128,7 +128,7 @@ function EnvPane({ n }: { n: number }) {
   const k = `e${n}_`
   return (
     <>
-      <div className="v-edhead"><b style={{ color: srcColor(n) }}>Env {n}</b>{n === 1 && <span className="v-note">shapes the volume of every voice</span>}<span className="v-gap" /><VToggle k={k + 'leg'} label="Legato inverted" /></div>
+      <div className="v-edhead"><b style={{ color: srcColor(n) }}>Env {n}</b>{n === 1 && <span className="v-note">opens every Amp knob until you assign something else</span>}<span className="v-gap" /><VToggle k={k + 'leg'} label="Legato inverted" /></div>
       <EnvEditor n={n} />
       <div className="v-row">
         {['dly', 'a', 'h', 'd', 's', 'r'].map(x => <VKnob key={k + x} k={k + x} />)}

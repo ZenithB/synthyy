@@ -31,6 +31,15 @@ any non-fixed param index, including env/LFO/matrix amounts/FX. Per-voice
 params use that voice's sources; FX/bus/global params use the newest voice.
 Env 1–10, LFO 1–10 per voice unless Mono. Macros are plain params.
 
+## Amplifiers
+Every source (Osc A/B/C, noise, sub) has an Amp knob, `amp_a` … `amp_s`, default
+0. Matrix slots 49–53 were appended with defaults that route Env 1 into them, so
+an untouched patch plays exactly as before the knobs existed; removing one of
+those routes stores `src 0, dst -1, amt 0` explicitly. The gain all sounding
+sources share is applied after the filters, the differences in front of them. A
+voice lives until the envelopes on its amps finish; an amp with no envelope
+(an LFO, or just the knob) closes over 10 ms at note-off.
+
 ## Monitor (Float32, 1024 slots) for the UI
 0 active voices · 1 newest pitch · 2–11 Env 1–10 value · 12–21 LFO value (−1..1)
 · 22–31 LFO phase 0..1 · 32–41 Env time position (0..5: stage index + fraction:

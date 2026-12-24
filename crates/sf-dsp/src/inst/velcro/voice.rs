@@ -59,8 +59,9 @@ struct Ramp {
     d: [f32; 4],
 }
 impl Ramp {
-    fn aim(&mut self, level: f32, pan: f32, b1: f32, b2: f32, n: usize, snap: bool) {
-        let g = level * level;
+    #[allow(clippy::too_many_arguments)]
+    fn aim(&mut self, level: f32, amp: f32, pan: f32, b1: f32, b2: f32, n: usize, snap: bool) {
+        let g = level * level * amp;
         let t = [g * (1.0 - pan).min(1.0), g * (1.0 + pan).min(1.0), b1, b2];
         for i in 0..4 {
             if snap {
@@ -146,6 +147,10 @@ pub struct Voice {
     pub gt: f32,
     rnd: [f32; 4],
     amp: f32,
+    /// each source's amplifier relative to the loudest one
+    rel: [f32; AMPS],
+    /// closes a source whose amplifier no running envelope would end
+    gate: [f32; AMPS],
     pub osc: [OscVoice; 3],
     subph: f32,
     noise: Noise,
@@ -184,6 +189,8 @@ impl Voice {
             gt: 1.0,
             rnd: [0.0; 4],
             amp: 0.0,
+            rel: [1.0; AMPS],
+            gate: [1.0; AMPS],
             osc: [OscVoice::new(), OscVoice::new(), OscVoice::new()],
             subph: 0.0,
             noise: Noise::default(),
@@ -219,6 +226,8 @@ impl Voice {
         self.seq = count;
         self.fresh = true;
         self.amp = 0.0;
+        self.rel = [1.0; AMPS];
+        self.gate = [1.0; AMPS];
         self.from = from.unwrap_or(note);
         self.gt = if from.is_some() { 0.0 } else { 1.0 };
         for r in &mut self.rnd {
@@ -321,12 +330,35 @@ impl Voice {
             + self.rnd[0] * p[P_G_RDET] * 0.01;
         let rpan = self.rnd[1] * p[P_G_RPAN];
 
+        // ---- amplifiers ----
+        // The gain all sources share is applied after the filters (so with one
+        // envelope on everything the filters ring under it); what differs
+        // between sources goes in front of them.
+        let on: [bool; AMPS] = [p[OSC + O_ON], p[OSC + OSC_STRIDE + O_ON], p[OSC + 2 * OSC_STRIDE + O_ON], p[P_N_ON], p[P_S_ON]].map(|x| x > 0.5); // A B C noise sub
+        let mut gain = [0.0f32; AMPS];
+        let mut alive = !on.contains(&true) && self.m.env[0].stage != Stage::Idle;
+        for s in 0..AMPS {
+            if !on[s] {
+                continue;
+            }
+            let a = p[P_AMP_A + s];
+            let run = (0..ENV_COUNT).any(|e| c.mx.amp_env[s] >> e & 1 == 1 && self.m.env[e].stage != Stage::Idle);
+            let held = run || !self.released;
+            self.gate[s] = if held { 1.0 } else { (self.gate[s] - n as f32 / (0.01 * c.sr)).max(0.0) };
+            gain[s] = a * self.gate[s];
+            alive |= held || gain[s] > 1e-6;
+        }
+        let top = gain.iter().fold(0.0f32, |a, b| a.max(*b));
+        if top > 1e-6 {
+            for (r, g) in self.rel.iter_mut().zip(gain) {
+                *r = if g == top { 1.0 } else { g / top };
+            }
+        }
+
         // ---- set-up ----
-        let mut on = [false; 5]; // A B C noise sub
         let mut dep = [0u8; 3];
         for o in 0..3 {
             let q = &p[OSC + o * OSC_STRIDE..][..OSC_STRIDE];
-            on[o] = q[O_ON] > 0.5;
             if !on[o] {
                 continue;
             }
@@ -334,19 +366,18 @@ impl Voice {
             let hz = note_hz(base + q[O_OCT] * 12.0 + q[O_SEMI] + q[O_FINE] * 0.01 + q[O_CRS]);
             let cx = OscCx { sh: &c.osc[o], sr, seg: nv, released: self.released, fft: &c.fft };
             self.osc[o].prep(&cx, q, hz.min(sr * 0.45));
-            self.or[o].aim(q[O_LEVEL], (q[O_PAN] + rpan).clamp(-1.0, 1.0), q[O_B1], q[O_B2], nv, snap);
+            self.or[o].aim(q[O_LEVEL], self.rel[o], (q[O_PAN] + rpan).clamp(-1.0, 1.0), q[O_B1], q[O_B2], nv, snap);
             for w in [O_W1, O_W2] {
                 if let Some(s) = warp_src(q[w] as usize) {
                     dep[o] |= 1 << s;
                 }
             }
         }
-        for (i, (k_on, lv, pan, b1, b2)) in
-            [(P_N_ON, P_N_LEVEL, P_N_PAN, P_N_B1, P_N_B2), (P_S_ON, P_S_LEVEL, P_S_PAN, P_S_B1, P_S_B2)].into_iter().enumerate()
+        for (i, (lv, pan, b1, b2)) in
+            [(P_N_LEVEL, P_N_PAN, P_N_B1, P_N_B2), (P_S_LEVEL, P_S_PAN, P_S_B1, P_S_B2)].into_iter().enumerate()
         {
-            on[3 + i] = p[k_on] > 0.5;
             if on[3 + i] {
-                self.or[3 + i].aim(p[lv], (p[pan] + rpan).clamp(-1.0, 1.0), p[b1], p[b2], nv, snap);
+                self.or[3 + i].aim(p[lv], self.rel[3 + i], (p[pan] + rpan).clamp(-1.0, 1.0), p[b1], p[b2], nv, snap);
             }
         }
         // order the oscillators so modulators run first; feedback loops and
@@ -386,9 +417,9 @@ impl Voice {
             if fon[f] {
                 let hz = self.cutoff(f, pitch);
                 self.filt[f].set(q[F_TYPE] as usize, hz, q[F_RES], q[F_DRV], q[F_VAR], q[F_MIX], sr, nv);
-                self.fr[f].aim(q[F_LEVEL], q[F_PAN], q[F_B1], q[F_B2], nv, snap);
+                self.fr[f].aim(q[F_LEVEL], 1.0, q[F_PAN], q[F_B1], q[F_B2], nv, snap);
             } else {
-                self.fr[f].aim(1.0, 0.0, q[F_B1], q[F_B2], nv, snap);
+                self.fr[f].aim(1.0, 1.0, 0.0, q[F_B1], q[F_B2], nv, snap);
             }
         }
         // buses this voice writes
@@ -478,8 +509,8 @@ impl Voice {
             r.end(nv);
         }
 
-        // ---- amplitude ----
-        let mut a1 = self.m.env[0].v * self.vgain;
+        // ---- shared amplitude ----
+        let mut a1 = top * self.vgain;
         if self.dying {
             self.kill = (self.kill - n as f32 / (0.004 * c.sr)).max(0.0);
             a1 *= self.kill;
@@ -497,7 +528,7 @@ impl Voice {
                 }
             }
         }
-        if self.m.env[0].stage == Stage::Idle || (self.dying && self.kill <= 0.0) {
+        if !alive || (self.dying && self.kill <= 0.0) {
             self.active = false;
             self.released = true;
         }

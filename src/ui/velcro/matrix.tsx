@@ -1,4 +1,4 @@
-// MATRIX tab: the 48 modulation slots as a table, and the destination picker.
+// MATRIX tab: the modulation slots as a table, and the destination picker.
 
 import React, { useMemo, useState } from 'react'
 import { SOURCES, V_INDEX, V_MATRIX, VELCRO_PARAMS, VFX } from '../../audio/velcro/params'
@@ -90,9 +90,9 @@ export function MatrixTab() {
   return (
     <div className="v-matrix">
       <div className="v-bar-top">
-        <h4>Modulation matrix</h4><span className="v-note">{nUsed} of 48 slots used</span><span className="v-gap" />
+        <h4>Modulation matrix</h4><span className="v-note">{nUsed} of {V_MATRIX} slots used</span><span className="v-gap" />
         <button className={`v-tog ${all ? 'on' : ''}`} onClick={() => setAll(a => !a)}>Show all slots</button>
-        <button className="v-btn" onClick={() => { const i = SLOTS.find(x => !used(x) && !open.includes(x)); if (i) setOpen(o => [...o, i]); else toast('All 48 matrix slots are in use') }}><Icon name="plus" size={11} /> Add route</button>
+        <button className="v-btn" onClick={() => { const i = SLOTS.find(x => !used(x) && !open.includes(x)); if (i) setOpen(o => [...o, i]); else toast(`All ${V_MATRIX} matrix slots are in use`) }}><Icon name="plus" size={11} /> Add route</button>
       </div>
       <div className="v-mrow head"><H id="slot">#</H><span /><H id="src">Source</H><H id="amt">Amount</H><span>Polarity</span><span>Curve</span><H id="dst">Destination</H><H id="aux">Aux</H><span>Aux side</span><span /></div>
       <div className="v-mbody">

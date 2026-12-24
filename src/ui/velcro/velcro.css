@@ -118,7 +118,7 @@
 .v-pages button.on { color: var(--text); border-color: var(--accent); }
 .v-page { height: 44px; }
 
-.v-lower { display: grid; grid-template-columns: 128px 138px 1fr 1fr 122px; grid-template-rows: minmax(0, 1fr); gap: 6px; height: 154px; }
+.v-lower { display: grid; grid-template-columns: 128px 172px 1fr 1fr 122px; grid-template-rows: minmax(0, 1fr); gap: 6px; height: 154px; }
 .v-lower .v-panel > div:not(.v-row, .v-stackrow) { display: flex; flex-direction: column; gap: 5px; flex: 1; min-height: 0; }
 .v-lower .v-sub .v-row, .v-lower .v-noise .v-row, .v-voicing .v-row { justify-content: space-around; }
 .v-sub header .v-sel, .v-noise header .v-sel { flex: 1; }

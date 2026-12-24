@@ -456,7 +456,7 @@ impl VelcroInst {
                 any = true;
                 v.tick(&self.c, dt, &mut self.rng);
                 v.render(&self.c, &mut self.b, n, &mut self.rng);
-            } else if i == self.newest && !self.c.mx.routes.is_empty() {
+            } else if i == self.newest && self.c.mx.others {
                 // effects keep following LFOs and macros after the last note
                 v.tick(&self.c, dt, &mut self.rng);
             }
@@ -634,7 +634,7 @@ impl InstrumentDsp for VelcroInst {
             return;
         }
         self.c.p[i] = v;
-        if (MX..MX + MX_COUNT * MX_STRIDE).contains(&i) && !matches!((i - MX) % MX_STRIDE, M_AMT | M_CRV) {
+        if slot_field(i).is_some_and(|f| !matches!(f, M_AMT | M_CRV)) {
             self.c.mx.dirty = true;
         }
         if !self.c.mx.is_dst[i] {

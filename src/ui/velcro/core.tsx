@@ -246,24 +246,40 @@ export function dstLabel(s: VStore, idx: number): string {
 
 const isBipolarSrc = (src: number) => (src >= 11 && src <= 30) || src === 42 || src === 45 || (src >= 56 && src <= 62)
 
-export function addRoute(s: VStore, src: number, key: string) {
+/** A slot that opens an amplifier fully with one source. */
+const ampRoute = (slot: number, src: number, dst: number) => {
+  const m = `m${slot}_`
+  return { [m + 'src']: src, [m + 'dst']: dst, [m + 'amt']: 1, [m + 'pol']: 0, [m + 'crv']: 0, [m + 'aux']: 0, [m + 'inv']: 0, [m + 'on']: 1 }
+}
+export function addRoute(s: VStore, src: number, key: string, alongside = false) {
   const spec = vspec(key), dst = V_INDEX[key]
   if (!spec || spec.fixed || src <= 0) return
+  // an amplifier has one driver at a time unless more are added on purpose:
+  // assigning a source takes over from the one that is there
+  const amp = key.startsWith('amp_')
+  const cur = amp ? (JSON.parse(s.routeSig(dst) || '[]') as Route[]) : []
+  if (cur.length === 1 && cur[0].src !== src && !alongside) { s.patch(ampRoute(cur[0].slot, src, dst), 'Assign amplifier'); toast(`${SOURCES[src]} now drives ${dstLabel(s, dst)} instead of ${SOURCES[cur[0].src]}`); return }
   let free = 0
   for (let i = 1; i <= V_MATRIX; i++) {
     const r = s.route(i)
     if (r.src === src && r.dst === dst) { toast(`${SOURCES[src]} already moves ${dstLabel(s, dst)}`); return }
     if (!free && r.src === 0 && r.dst < 0) free = i
   }
-  if (!free) { toast('All 48 matrix slots are in use'); return }
+  if (!free) { toast(`All ${V_MATRIX} matrix slots are in use`); return }
+  if (amp) { s.patch(ampRoute(free, src, dst), 'Add modulation'); return }
   const m = `m${free}_`
   s.patch({
-    [m + 'src']: src, [m + 'dst']: dst, [m + 'amt']: 0.5, [m + 'pol']: src >= 11 && src <= 30 ? 1 : undefined,
-    [m + 'crv']: undefined, [m + 'aux']: undefined, [m + 'inv']: undefined, [m + 'on']: undefined,
+    [m + 'src']: src, [m + 'dst']: dst, [m + 'amt']: 0.5, [m + 'pol']: src >= 11 && src <= 30 ? 1 : 0,
+    [m + 'crv']: 0, [m + 'aux']: 0, [m + 'inv']: 0, [m + 'on']: 1,
   }, 'Add modulation')
 }
 export function clearRoute(s: VStore, slot: number) {
-  s.patch(Object.fromEntries(['src', 'dst', 'amt', 'pol', 'crv', 'aux', 'inv', 'on'].map(k => [`m${slot}_${k}`, undefined])), 'Remove modulation')
+  // slots that start assigned have to store "empty"; the others just forget
+  const empty: Record<string, number> = { src: 0, dst: -1, amt: 0 }
+  s.patch(Object.fromEntries(['src', 'dst', 'amt', 'pol', 'crv', 'aux', 'inv', 'on'].map(k => {
+    const key = `m${slot}_${k}`
+    return [key, k in empty && vspec(key).def !== empty[k] ? empty[k] : undefined]
+  })), 'Remove modulation')
 }
 
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i)
@@ -317,6 +333,7 @@ function routeItems(s: VStore, key: string): MenuItem[] {
     label: <><i className="v-dot" style={{ background: `hsl(${srcHue(r.src)} 60% 55%)` }} />{SOURCES[r.src]}{r.on ? '' : ' (bypassed)'}</>,
     items: [
       { custom: <VCtx.Provider value={s}><div className="v-menu-amt">Amount <Bar k={`m${r.slot}_amt`} color={`hsl(${srcHue(r.src)} 60% 50% / .6)`} /></div></VCtx.Provider> },
+      { label: 'Change source', items: srcMenu(r.src, src => s.set(`m${r.slot}_src`, src)) },
       { label: r.pol ? 'Make unipolar (one way)' : 'Make bipolar (both ways)', fn: () => s.set(`m${r.slot}_pol`, r.pol ? 0 : 1) },
       { label: 'Flip direction', fn: () => s.set(`m${r.slot}_amt`, -r.amt) },
       { label: r.on ? 'Bypass' : 'Enable', fn: () => s.set(`m${r.slot}_on`, r.on ? 0 : 1) },
@@ -324,7 +341,7 @@ function routeItems(s: VStore, key: string): MenuItem[] {
     ],
   }))
   if (items.length) items.push('sep')
-  items.push({ label: 'Add modulation from', items: srcMenu(0, src => addRoute(s, src, key)) })
+  items.push({ label: 'Add modulation from', items: srcMenu(0, src => addRoute(s, src, key, true)) })
   return items
 }
 

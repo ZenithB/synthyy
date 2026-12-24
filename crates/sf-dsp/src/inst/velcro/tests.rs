@@ -815,3 +815,61 @@ fn velcro_benchmark() {
     let load = t.elapsed().as_secs_f64() / (blocks as f64 * 128.0 / 48000.0);
     println!("target patch: {:.1}% of a core ({:.1}x realtime), worst block {:.2} ms of 2.67", load * 100.0, 1.0 / load, worst * 1e3);
 }
+
+// ---------------- amplifiers ----------------
+
+const HELD: [(&str, f32); 4] = [("a_rand", 0.0), ("e1_a", 0.001), ("e1_r", 0.05), ("g_vamp", 0.0)];
+fn with(ps: &[(&str, f32)]) -> VelcroInst {
+    synth(&[&HELD[..], ps].concat())
+}
+#[test]
+fn each_amp_follows_its_own_envelope() {
+    // A keeps Env 1 (sustains); B is an octave and a half up on a short Env 2
+    let mut s = with(&[("b_on", 1.0), ("b_rand", 0.0), ("b_semi", 7.0), ("m50_src", 2.0), ("e2_d", 0.1)]);
+    s.note_on(69, 1.0);
+    let (l, _) = run(&mut s, 48000);
+    let b = 440.0 * 2f32.powf(7.0 / 12.0);
+    assert!(amp(&l[..4800], b) > 0.02);
+    assert!(amp(&l[24000..], b) < 1e-3 && amp(&l[24000..], 440.0) > 0.05);
+}
+#[test]
+fn an_lfo_can_drive_an_amp_and_the_note_still_ends() {
+    // square LFO at 5 Hz: silent half the time, and gone shortly after release
+    let mut s = with(&[("m49_src", 11.0), ("l1_shape", 4.0), ("l1_sync", 0.0), ("l1_rate", 5.0)]);
+    s.note_on(69, 1.0);
+    let (l, _) = run(&mut s, 48000);
+    let w: Vec<f32> = l.chunks(480).map(rms).collect();
+    let (quiet, loud) = (w.iter().filter(|x| **x < 1e-3).count(), w.iter().filter(|x| **x > 0.05).count());
+    assert!(quiet > 35 && loud > 35, "{quiet} {loud}");
+    s.note_off(69);
+    run(&mut s, 960);
+    assert!(peak(&run(&mut s, 4800).0) < 1e-4);
+    assert_eq!(s.voices.iter().filter(|v| v.active).count(), 0);
+}
+#[test]
+fn an_amp_with_nothing_assigned_is_its_knob() {
+    let bare = [("m49_src", 0.0), ("m49_dst", -1.0), ("m49_amt", 0.0)];
+    let go = |k: f32| {
+        let mut s = with(&[&bare[..], &[("amp_a", k)]].concat());
+        s.note_on(69, 1.0);
+        let on = rms(&run(&mut s, 24000).0[4800..]);
+        s.note_off(69);
+        let (tail, _) = run(&mut s, 4800);
+        assert!(step_max(&tail) < 0.2 && peak(&tail[960..]) < 1e-4);
+        on
+    };
+    let (full, half) = (go(1.0), go(0.5));
+    assert!(go(0.0) < 1e-6 && full > 0.05 && (half / full - 0.5).abs() < 0.01, "{half} {full}");
+}
+#[test]
+fn a_longer_release_on_one_amp_outlives_the_others() {
+    let mut s = with(&[("b_on", 1.0), ("b_semi", 7.0), ("m50_src", 2.0), ("e2_s", 1.0), ("e2_r", 1.0)]);
+    s.note_on(69, 1.0);
+    run(&mut s, 9600);
+    s.note_off(69);
+    let (l, _) = run(&mut s, 14400);
+    let b = 440.0 * 2f32.powf(7.0 / 12.0);
+    assert!(amp(&l[4800..], 440.0) < 1e-3 && amp(&l[4800..], b) > 0.01);
+    run(&mut s, 48000);
+    assert!(!s.voices.iter().any(|v| v.active));
+}

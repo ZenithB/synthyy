@@ -154,7 +154,7 @@ function Osc({ o }: { o: number }) {
           {table ? <><VKnob k={k + 'pos'} label="Position" size={32} /><VKnob k={k + 'phase'} /><VKnob k={k + 'rand'} label="Random" /></>
             : type >= 3 ? <><VKnob k={k + 'spos'} label="Scan pos" size={32} /><VKnob k={k + 'scan'} label="Scan" /></>
               : <><VKnob k={k + 'st'} /><VKnob k={k + 'en'} /></>}
-          <span className="v-gap" /><VKnob k={k + 'pan'} /><VKnob k={k + 'level'} size={32} />
+          <span className="v-gap" /><VKnob k={k + 'pan'} /><VKnob k={'amp_' + 'abc'[o]} size={32} /><VKnob k={k + 'level'} size={32} />
         </div>
         <div className="v-row v-warps"><Warp o={o} w={1} /><Warp o={o} w={2} /></div>
         <nav className="v-pages">{pages.map(([p, l]) => <button key={p} className={p === pg ? 'on' : ''} onClick={() => setPage(p)}>{l}</button>)}</nav>
@@ -186,7 +186,7 @@ function Noise() {
       <header><VToggle k="n_on" power /><h4>Noise</h4><VSelect k="n_type" /></header>
       <DimWhenOff k="n_on">
         {type === 6 && <button className="v-sel wide" onClick={e => menuAt(e, sampleItems(load))}><span>{id ? slotName(s, key, id) : 'Choose sample…'}</span><Icon name="chevDown" size={8} /></button>}
-        <div className="v-row"><VKnob k="n_col" label={type === 6 ? 'Pitch' : 'Color'} /><VKnob k="n_pan" /><VKnob k="n_level" /></div>
+        <div className="v-row"><VKnob k="n_col" label={type === 6 ? 'Pitch' : 'Color'} /><VKnob k="n_pan" /><VKnob k="amp_n" /><VKnob k="n_level" /></div>
         <div className="v-stackrow"><VToggle k="n_trk" label="Key" info="Key track: the note played sets the pitch" /><VToggle k="n_one" label="One shot" /></div>
         <VSelect k="n_rt" label="To" />
       </DimWhenOff>
@@ -218,7 +218,7 @@ export function OscTab() {
       <div className="v-lower">
         <Panel title="Sub" on="s_on" right={<VSelect k="s_wave" />} className="v-sub">
           <DimWhenOff k="s_on">
-            <div className="v-row"><VKnob k="s_pan" /><VKnob k="s_level" size={32} /></div>
+            <div className="v-row"><VKnob k="s_pan" /><VKnob k="amp_s" /><VKnob k="s_level" /></div>
             <div className="v-stackrow"><VNum k="s_oct" label="Oct" /><VNum k="s_crs" label="" /></div>
             <VSelect k="s_rt" label="To" />
           </DimWhenOff>

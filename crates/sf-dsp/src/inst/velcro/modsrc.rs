@@ -247,15 +247,36 @@ pub struct Route {
     /// index into `Matrix::dst`
     pub di: usize,
 }
+/// Every matrix slot, and where slot `s` keeps its params (49–53 were appended).
+pub const SLOTS: usize = MX_COUNT + MX2_COUNT;
+pub const fn slot_at(s: usize) -> usize {
+    if s < MX_COUNT {
+        MX + s * MX_STRIDE
+    } else {
+        MX2 + (s - MX_COUNT) * MX_STRIDE
+    }
+}
+/// The `M_*` field parameter `i` is, if it belongs to a slot.
+pub fn slot_field(i: usize) -> Option<usize> {
+    let within = |b: usize, n: usize| (b..b + n * MX_STRIDE).contains(&i).then(|| (i - b) % MX_STRIDE);
+    within(MX, MX_COUNT).or_else(|| within(MX2, MX2_COUNT))
+}
+/// Sources with an amplifier: A B C noise sub, from `P_AMP_A`.
+pub const AMPS: usize = 5;
+
 pub struct Matrix {
     pub routes: Vec<Route>,
     pub dst: Vec<usize>,
     pub is_dst: Vec<bool>,
     pub dirty: bool,
+    /// envelopes routed to each amplifier, as bits
+    pub amp_env: [u16; AMPS],
+    /// something other than the amplifiers is modulated
+    pub others: bool,
 }
 impl Matrix {
     pub fn new() -> Self {
-        Self { routes: Vec::with_capacity(MX_COUNT), dst: Vec::with_capacity(MX_COUNT), is_dst: vec![false; NP], dirty: true }
+        Self { routes: Vec::with_capacity(SLOTS), dst: Vec::with_capacity(SLOTS), is_dst: vec![false; NP], dirty: true, amp_env: [0; AMPS], others: false }
     }
     /// Rebuild from base params (no allocation: capacities are fixed).
     pub fn compile(&mut self, p: &[f32]) {
@@ -263,8 +284,10 @@ impl Matrix {
         self.routes.clear();
         self.dst.clear();
         self.is_dst.fill(false);
-        for s in 0..MX_COUNT {
-            let m = &p[MX + s * MX_STRIDE..][..MX_STRIDE];
+        self.amp_env = [0; AMPS];
+        self.others = false;
+        for s in 0..SLOTS {
+            let m = &p[slot_at(s)..][..MX_STRIDE];
             let d = m[M_DST];
             if m[M_ON] < 0.5 || m[M_SRC] < 1.0 || d < 0.0 || d as usize >= NP || PARAMS[d as usize].flags & 4 != 0 {
                 continue;
@@ -278,18 +301,28 @@ impl Matrix {
                     self.dst.len() - 1
                 }
             };
+            match self.amp_env.get_mut(d.wrapping_sub(P_AMP_A)) {
+                Some(bits) => {
+                    for x in [m[M_SRC] as usize, m[M_AUX] as usize] {
+                        if (1..=ENV_COUNT).contains(&x) {
+                            *bits |= 1 << (x - 1);
+                        }
+                    }
+                }
+                None => self.others = true,
+            }
             self.routes.push(Route { slot: s, src: m[M_SRC] as usize, aux: m[M_AUX] as usize, inv: m[M_INV] > 0.5, bip: m[M_POL] > 0.5, di });
         }
     }
     /// Evaluate every route into `out` (raw param values). `src(id, slot)` →
     /// (value, is bipolar).
     pub fn apply(&self, base: &[f32], out: &mut [f32], src: impl Fn(usize, usize) -> (f32, bool)) {
-        let mut acc = [0.0f32; MX_COUNT];
+        let mut acc = [0.0f32; SLOTS];
         for (a, d) in acc.iter_mut().zip(&self.dst) {
             *a = to_norm(*d, base[*d]);
         }
         for r in &self.routes {
-            let m = MX + r.slot * MX_STRIDE;
+            let m = slot_at(r.slot);
             let amt = out[m + M_AMT];
             if amt == 0.0 {
                 continue;

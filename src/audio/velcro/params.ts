@@ -26,7 +26,9 @@ export type VSpec = ParamSpec & {
   fixed?: boolean
 }
 
-export const V_OSC = 3, V_ENV = 10, V_LFO = 10, V_FILT = 2, V_MACRO = 8, V_MATRIX = 48, V_FX = 10
+export const V_OSC = 3, V_ENV = 10, V_LFO = 10, V_FILT = 2, V_MACRO = 8, V_MATRIX = 53, V_FX = 10
+/** Slots 49–53 were appended later: they start as "Env 1 → Amp" of each source. */
+const V_MATRIX_1 = 48
 export const OSC_NAMES = ['A', 'B', 'C']
 
 export const OSC_TYPES = ['Wavetable', 'Sample', 'Multisample', 'Granular', 'Spectral']
@@ -240,7 +242,7 @@ for (const f of [1, 2]) {
   add(g, k + 'b1', 'Send Bus 1', 0, 1, 0, { fmt: pct })
   add(g, k + 'b2', 'Send Bus 2', 0, 1, 0, { fmt: pct })
 }
-// ---- envelopes: e1_* … e10_* (Env 1 = amplitude) ----
+// ---- envelopes: e1_* … e10_* (Env 1 = amplitude unless reassigned) ----
 for (let i = 1; i <= V_ENV; i++) {
   const g = `Env ${i}`, k = `e${i}_`
   add(g, k + 'dly', 'Delay', 0, 4, 0, { fmt: sec })
@@ -271,17 +273,18 @@ for (let i = 1; i <= V_LFO; i++) {
 }
 for (let i = 1; i <= V_MACRO; i++) add('Macros', `mc${i}`, `${i}`, 0, 1, 0, { fmt: pct })
 // ---- mod matrix: m1_* … m48_* ----
-for (let i = 1; i <= V_MATRIX; i++) {
+const slot = (i: number, src = 0, dst = -1, amt = 0) => {
   const g = `Matrix ${i}`, k = `m${i}_`
-  sw(g, k + 'src', 'Source', SOURCES)
-  add(g, k + 'dst', 'Destination', -1, 1999, -1, { int: true, fixed: true })
-  add(g, k + 'amt', 'Amount', -1, 1, 0, { fmt: bi })
+  sw(g, k + 'src', 'Source', SOURCES, src)
+  add(g, k + 'dst', 'Destination', -1, 1999, dst, { int: true, fixed: true })
+  add(g, k + 'amt', 'Amount', -1, 1, amt, { fmt: bi })
   sw(g, k + 'pol', 'Polarity', ['Unipolar', 'Bipolar'])
   add(g, k + 'crv', 'Curve', -1, 1, 0, { fmt: bi })
   sw(g, k + 'aux', 'Aux Source', SOURCES)
   sw(g, k + 'inv', 'Aux Invert', onOff)
   sw(g, k + 'on', 'Enabled', onOff, 1)
 }
+for (let i = 1; i <= V_MATRIX_1; i++) slot(i)
 // ---- effects: x1_* … x10_*, processed in slot order within each bus ----
 for (let i = 1; i <= V_FX; i++) {
   const g = `FX ${i}`, k = `x${i}_`
@@ -347,6 +350,11 @@ add('MIDI', 'k_pz', 'Poly Aftertouch (packed)', 0, 128, 0, { fixed: true })
 add('MIDI', 'k_px', 'MPE X (packed)', 0, 128, 0, { fixed: true })
 add('MIDI', 'k_py', 'MPE Y (packed)', 0, 128, 0, { fixed: true })
 add('MIDI', 'k_rvel', 'Release Velocity', 0, 1, 0.5, { fixed: true, fmt: pct })
+
+// ---- amplifiers: one per source, moved by matrix slots 49–53 unless changed.
+// Order = the DSP's source order ----
+for (const [k, g] of [['a', 'Osc A'], ['b', 'Osc B'], ['c', 'Osc C'], ['n', 'Noise'], ['s', 'Sub']]) add(g, 'amp_' + k, 'Amp', 0, 1, 0, { fmt: pct })
+for (let i = 1; i <= V_MATRIX - V_MATRIX_1; i++) slot(V_MATRIX_1 + i, 1, P.findIndex(s => s.key === 'amp_a') + i - 1, 1)
 
 export const VELCRO_PARAMS: VSpec[] = P
 export const V_INDEX: Record<string, number> = Object.fromEntries(P.map((s, i) => [s.key, i]))
