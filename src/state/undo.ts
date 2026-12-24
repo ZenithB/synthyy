@@ -2,9 +2,9 @@
 // history list for the Undo History panel — a long-standing DAW wishlist item.
 
 import * as Y from 'yjs'
-import { doc, tracks, scenes, clips, arr, meta, LOCAL, takePendingLabel } from './doc'
+import { doc, tracks, scenes, clips, arr, meta, masterAuto, LOCAL, takePendingLabel } from './doc'
 
-export const undoMgr = new Y.UndoManager([tracks as any, scenes as any, clips as any, arr as any, meta as any], {
+export const undoMgr = new Y.UndoManager([tracks as any, scenes as any, clips as any, arr as any, meta as any, masterAuto as any], {
   trackedOrigins: new Set([LOCAL]),
   captureTimeout: 400, // groups rapid knob drags into one step
   doc,

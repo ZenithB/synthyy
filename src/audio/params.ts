@@ -2,8 +2,8 @@
 // per-clip automation lane (piano roll) and the arrangement automation lanes.
 // paramId format "dest|fxId|pkey" matches the engine's resolveTarget addressing.
 
-import { trackById, masterFx, meta } from '../state/doc'
-import { instSchema, fxSchema, fxTargets, mixSpec, LFO_PARAMS, ParamSpec, normFromSpec } from './schema'
+import { trackById, masterFx, meta, busList } from '../state/doc'
+import { instSchema, fxSchema, fxTargets, mixSpec, midiFxSchema, LFO_PARAMS, ParamSpec, normFromSpec } from './schema'
 import * as Y from 'yjs'
 
 export type AutoTarget = { key: string; label: string }
@@ -26,10 +26,12 @@ export function autoTargets(trackId: string | null): AutoTarget[] {
   const t = trackById(trackId); if (!t) return []
   const out: AutoTarget[] = []
   out.push({ key: 'mix||gain', label: 'Volume' }, { key: 'mix||pan', label: 'Pan' })
-  out.push({ key: 'send||A', label: 'Send A' }, { key: 'send||B', label: 'Send B' })
+  // each bus's send knob ("Send A/B" of older projects shows only where used: withExisting)
+  const kind = t.get('kind')
+  busList().forEach(b => { if (b.get('id') !== trackId) out.push({ key: `send|${b.get('id')}|lvl`, label: `Send → ${b.get('name')}` }) })
   // the Feedback bus's locked self-send (the ↺ loop level) is automatable
   if (t.get('send') === 'F') out.push({ key: 'send||F', label: 'Feedback send' })
-  if (t.get('kind') !== 'drum' && t.get('kind') !== 'bus' && t.get('kind') !== 'audio') {
+  if (kind !== 'drum' && kind !== 'bus' && kind !== 'audio') {
     instSchema(t.get('inst').get('type')).params.filter(p => !p.steps && !p.fixed).forEach(p =>
       out.push({ key: `inst||${p.key}`, label: `Inst · ${p.label}` }))
   }
@@ -40,8 +42,32 @@ export function autoTargets(trackId: string | null): AutoTarget[] {
   // Each LFO's rate (Hz) is automatable too (only bites on a free-running LFO).
   ;(t.get('lfos') as Y.Array<Y.Map<any>> | undefined)?.forEach((l: Y.Map<any>, i: number) =>
     out.push({ key: `lfo|${l.get('id')}|hz`, label: `LFO ${i + 1} · Rate` }))
+  ;(t.get('macros') as Y.Array<Y.Map<any>> | undefined)?.forEach((m, i) => {
+    if ((m.get('targets') as Y.Array<any>).length) out.push({ key: `macro||${i}`, label: `Macro · ${m.get('name') || i + 1}` })
+  })
   return out
 }
+
+/** Readable name of any automatable parameter, listed in the menus or not. */
+export function autoLabel(trackId: string, key: string): string {
+  const listed = autoTargets(trackId).find(o => o.key === key)
+  if (listed) return listed.label
+  const [dest, id, pkey] = key.split('|'), sp = paramSpecAndValue(trackId, key)?.spec
+  if (!sp) return 'Removed parameter'
+  const t = trackById(trackId)
+  if (dest === 'inst') return `${instSchema(t!.get('inst').get('type')).label} · ${sp.label}`
+  if (dest === 'midi') { const f = midifxById(t, id); return f ? `${midiFxSchema(f.get('type')).label} · ${sp.label}` : sp.label }
+  return dest === 'send' && !id ? `Send ${pkey}` : sp.label
+}
+/** The menu list plus parameters that hold automation but aren't in it (drum
+ *  pads, MIDI effects, old sends): recorded by hand, so they must be reachable. */
+export function withExisting(trackId: string | null, keys: string[]): AutoTarget[] {
+  const out = autoTargets(trackId)
+  for (const k of keys) if (!out.some(o => o.key === k)) out.push({ key: k, label: autoLabel(trackId!, k) })
+  return out
+}
+const midifxById = (t: Y.Map<any> | undefined, id: string) =>
+  (t?.get('midifx') as Y.Array<Y.Map<any>> | undefined)?.toArray().find(f => f.get('id') === id)
 
 /** Resolve a paramId to its ParamSpec + current (manual) value, for value mapping. */
 export function paramSpecAndValue(trackId: string, key: string): { spec: ParamSpec; value: number } | null {
@@ -58,7 +84,19 @@ export function paramSpecAndValue(trackId: string, key: string): { spec: ParamSp
     const spec = mixSpec(pkey); if (!spec) return null
     return { spec, value: (t.get(pkey) as number) ?? spec.def }
   }
+  if (dest === 'macro') {
+    const m = (t.get('macros') as Y.Array<Y.Map<any>> | undefined)?.get(+pkey)
+    return m ? { spec: { ...SEND_SPEC(`Macro · ${m.get('name') || +pkey + 1}`), key: 'macro' }, value: m.get('value') ?? 0 } : null
+  }
+  if (dest === 'midi') {
+    const f = midifxById(t, fxId), spec = f && midiFxSchema(f.get('type')).params.find(p => p.key === pkey)
+    return spec ? { spec, value: (f.get('params') as Y.Map<number>).get(pkey) ?? spec.def } : null
+  }
   if (dest === 'send') {
+    if (fxId) {
+      const b = trackById(fxId)
+      return b ? { spec: SEND_SPEC(`Send → ${b.get('name')}`), value: (t.get('sends') as Y.Map<number> | undefined)?.get(fxId) ?? 0 } : null
+    }
     if (pkey === 'F') {
       // Feedback bus self-send — range/default mirror the ↺ Feedback knob
       return {

@@ -372,6 +372,7 @@ fn built_fx<'a>(
 
 struct Builder<'a> {
     project: &'a ProjectJSON,
+    resolver: &'a crate::command::CommandResolver,
     routes: Vec<Route>,
     subs: Vec<MacroSub>,
     /// "<ti>|dest|fxId|pkey" (or "master|…") → route index; misses cached too.
@@ -406,6 +407,12 @@ impl<'a> Builder<'a> {
                     _ => return None,
                 };
                 Some((ti as u16, SLOT_MIXER, param, min, max, false, base))
+            }
+            // one bus's send knob: fxid = the bus's track id
+            "send" if !fxid.is_empty() && fxid != tid => {
+                let addr = self.resolver.param(&format!("{tid}|send|{fxid}"))?;
+                let base = t.sends.as_ref().and_then(|s| s.get(fxid)).map_or(0.0, |v| *v as f32);
+                Some((addr.target, addr.slot, addr.param, 0.0, 1.0, false, base))
             }
             "send" => match pkey {
                 // Feedback bus self-send — only exists on the F bus
@@ -612,9 +619,11 @@ pub(crate) fn build_mod_state(
     track_ids: &[String],
     scene_ids: &[String],
     sample_rate: f32,
+    resolver: &crate::command::CommandResolver,
 ) -> ModState {
     let mut b = Builder {
         project,
+        resolver,
         routes: Vec::new(),
         subs: Vec::new(),
         cache: HashMap::new(),

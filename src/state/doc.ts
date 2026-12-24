@@ -37,13 +37,22 @@ export const idb = new IndexeddbPersistence(docName, doc)
 // ---------- labeled transactions (for the undo-history panel) ----------
 let pendingLabel: string | null = null
 export function mutate(label: string, fn: () => void) {
+  const outer = pendingLabel   // nested calls keep the outermost step's label
   pendingLabel = label
   try {
     doc.transact(fn, LOCAL)
   } finally {
-    pendingLabel = null
+    pendingLabel = outer
   }
 }
+
+// Play-in automation (state/playin.ts) takes over parameter moves while its
+// keys are held: the setters below offer each move to it first. `write` sets
+// the plain parameter. True = taken, nothing more to do.
+type PlayInHook = (trackId: string, key: string, value: number, write: (v: number) => void) => boolean
+let playInHook: PlayInHook | null = null
+export const setPlayInHook = (h: PlayInHook) => { playInHook = h }
+const playedIn: PlayInHook = (trackId, key, value, write) => playInHook ? playInHook(trackId, key, value, write) : false
 export function takePendingLabel() {
   return pendingLabel
 }
@@ -357,6 +366,7 @@ export function getClipMap(ref: ClipRef | null): Y.Map<any> | null {
 
 // ---------- meta ----------
 export function setMetaField(label: string, k: string, v: any) {
+  if (k === 'masterGain' && playedIn('master', 'mix||gain', v, x => setMetaField(label, k, x))) return
   mutate(label, () => meta.set(k, v))
 }
 export const setBpm = (v: number) => setMetaField('Change tempo', 'bpm', Math.round(v * 10) / 10)
@@ -487,6 +497,11 @@ export function moveTrackBefore(trackId: string, beforeId: string | null) {
 }
 
 export function setTrackMix(trackId: string, patch: Partial<{ gain: number; pan: number; mute: boolean; solo: boolean }>) {
+  for (const k of ['gain', 'pan'] as const) {
+    const v = patch[k]
+    if (v !== undefined && playedIn(trackId, `mix||${k}`, v, x => setTrackMix(trackId, { [k]: x }))) { patch = { ...patch }; delete patch[k] }
+  }
+  if (!Object.keys(patch).length) return
   mutate('Mixer', () => {
     const t = trackById(trackId)
     if (!t) return
@@ -566,6 +581,7 @@ export function setInstrument(trackId: string, type: string, params: Record<stri
 }
 
 export function setInstParam(trackId: string, key: string, val: number) {
+  if (playedIn(trackId, `inst||${key}`, val, x => setInstParam(trackId, key, x))) return
   mutate('Tweak instrument', () => {
     const t = trackById(trackId)
     if (!t) return
@@ -614,6 +630,7 @@ export function moveFx(trackId: string, fxId: string, dir: -1 | 1) {
 }
 
 export function setFxParam(trackId: string, fxId: string, key: string, val: number) {
+  if (playedIn(trackId, `fx|${fxId}|${key}`, val, x => setFxParam(trackId, fxId, key, x))) return
   mutate('Tweak effect', () => {
     const fx = fxArrayFor(trackId)
     if (!fx) return
@@ -787,6 +804,7 @@ export function removeLfo(trackId: string, lfoId: string) {
 }
 
 export function setLfoField(trackId: string, lfoId: string, key: string, val: any, label = 'Edit LFO') {
+  if (key === 'hz' && playedIn(trackId, `lfo|${lfoId}|hz`, val, x => setLfoField(trackId, lfoId, key, x, label))) return
   mutate(label, () => {
     const t = trackById(trackId)
     if (!t) return
@@ -891,6 +909,7 @@ export function busList(): Y.Map<any>[] {
 }
 /** Set a track's bus-send level (busTrackId → 0..1). */
 export function setBusSend(trackId: string, busId: string, level: number) {
+  if (playedIn(trackId, busId === trackId ? 'send||F' : `send|${busId}|lvl`, level, x => setBusSend(trackId, busId, x))) return
   mutate('Bus send', () => {
     const t = trackById(trackId); if (!t) return
     let sm = t.get('sends') as Y.Map<number> | undefined
@@ -999,6 +1018,7 @@ export function macrosOf(t: Y.Map<any>): Y.Array<Y.Map<any>> | undefined {
 }
 /** Set a macro's value AND write every mapped parameter (lerp across its range). */
 export function setMacroValue(trackId: string, idx: number, value: number, ranges: (key: string, dest: string, fxId: string, pkey: string) => [number, number]) {
+  if (playedIn(trackId, `macro||${idx}`, value, x => setMacroValue(trackId, idx, x, ranges))) return
   mutate('Macro', () => {
     const t = trackById(trackId); if (!t) return
     const m = macrosArr(t).get(idx); if (!m) return
@@ -1093,6 +1113,7 @@ export function removeMidiFx(trackId: string, id: string) {
   })
 }
 export function setMidiFxParam(trackId: string, id: string, key: string, v: number) {
+  if (playedIn(trackId, `midi|${id}|${key}`, v, x => setMidiFxParam(trackId, id, key, x))) return
   mutate('Tweak MIDI effect', () => {
     const t = trackById(trackId); if (!t) return
     const i = midifxIndex(t, id)
@@ -1175,6 +1196,30 @@ export const setAutoOpen = (trackId: string, v: boolean) => {
 export const setAutoParam = (trackId: string, key: string) => {
   if (trackId === 'master') { mutate('Automation parameter', () => meta.set('masterAutoParam', key)); return }
   const t = trackById(trackId); if (t) mutate('Automation parameter', () => t.set('autoParam', key))
+}
+
+/** Everywhere one parameter is automated: its timeline lane + every clip. */
+export function paramAutomationCount(trackId: string, key: string): number {
+  let n = trackAutoPoints(trackId, key).length ? 1 : 0
+  forEachTrackClip(trackId, m => { if (clipEnv(m)?.has(key)) n++ })
+  return n
+}
+function forEachTrackClip(trackId: string, fn: (m: Y.Map<any>) => void) {
+  clips.forEach((m, k) => { if (k.startsWith(trackId + '|')) fn(m as Y.Map<any>) })
+  arr.forEach(m => { if ((m as Y.Map<any>).get('trackId') === trackId) fn(m as Y.Map<any>) })
+}
+export function clearParamAutomation(trackId: string, key: string) {
+  mutate('Clear automation', () => {
+    autoMapFor(trackId)?.delete(key)
+    forEachTrackClip(trackId, m => { if (clipEnv(m)?.has(key)) clipEnv(m)!.delete(key) })
+  })
+}
+/** Every timeline lane of a track (its clips keep theirs). */
+export function clearTrackLanes(trackId: string) {
+  mutate('Clear track automation', () => { for (const k of trackAutoKeys(trackId)) autoMapFor(trackId)!.delete(k) })
+}
+export function clearClipAutomation(clipMap: Y.Map<any>) {
+  mutate('Clear clip automation', () => { for (const k of envKeys(clipMap)) clipEnv(clipMap)!.delete(k) })
 }
 
 // ---------- arrangement markers & regions ----------
@@ -1712,7 +1757,14 @@ export function exportProject(): ProjectJSON {
         ...(t.get('locked') ? { locked: true } : {}),
         ...(t.get('send') ? { send: t.get('send') } : {}),
         output: t.get('output') ?? 'master',
-        sends: (() => { const sm = t.get('sends') as Y.Map<number> | undefined; const o: Record<string, number> = {}; sm?.forEach((v, k) => { o[k] = v }); return o })(),
+        sends: (() => {
+          const sm = t.get('sends') as Y.Map<number> | undefined; const o: Record<string, number> = {}; sm?.forEach((v, k) => { o[k] = v })
+          // an automated send must exist for the engines to open, even from 0
+          const need = (k: string) => { const [d, bid] = k.split('|'); if (d === 'send' && bid && o[bid] === undefined) o[bid] = 0 }
+          trackAutoKeys(t.get('id')).forEach(need)
+          forEachTrackClip(t.get('id'), m => envKeys(m).forEach(need))
+          return o
+        })(),
         lfos, macros, midifx,
         ...(envArrOf(t)?.length ? { envs: envArrOf(t)!.toArray().map(envToJSON) } : {}),
         ...(() => {
@@ -1772,6 +1824,11 @@ export function loadProject(json: ProjectJSON, label = 'Load project') {
     // which hold bus track ids) can be remapped — including forward references.
     const idFor = (t: TrackJSON) => t.id ?? t.name
     for (const t of json.tracks) tidMap.set(idFor(t), id8())
+    // "send|<bus>|lvl" automation names a bus too
+    const autoKeys = <T,>(o: Record<string, T> | undefined) => o && Object.fromEntries(Object.entries(o).map(([k, v]) => {
+      const [d, id, p] = k.split('|')
+      return [d === 'send' && id ? `send|${tidMap.get(id) ?? id}|${p}` : k, v]
+    }))
     // pass 2: build tracks, remapping bus output + sends keys through tidMap
     for (const t of json.tracks) {
       const tid = tidMap.get(idFor(t))!
@@ -1785,7 +1842,7 @@ export function loadProject(json: ProjectJSON, label = 'Load project') {
       const src = (id?: string) => (id ? tidMap.get(id) ?? '' : id)
       const fx = t.fx.map(f => (f.srcTrack ? { ...f, srcTrack: src(f.srcTrack) } : f))
       const envs = t.envs?.map(e => ({ ...e, src: src(e.src) }))
-      tracks.push([yTrack({ ...t, id: tid, output, sends, padOut, fx, envs })])
+      tracks.push([yTrack({ ...t, id: tid, output, sends, padOut, fx, envs, auto: autoKeys(t.auto) })])
     }
     masterFx.forEach(f => { const st = f.get('srcTrack'); if (st) f.set('srcTrack', tidMap.get(st) ?? '') })
     // migration: ensure the built-in A/B send buses exist (projects predating them,
@@ -1810,11 +1867,11 @@ export function loadProject(json: ProjectJSON, label = 'Load project') {
       const [tOld, sOld] = key.split('|')
       const tNew = tidMap.get(tOld)
       const sNew = sidMap.get(sOld)
-      if (tNew && sNew) clips.set(clipKey(tNew, sNew), jsonToClipMap(c))
+      if (tNew && sNew) clips.set(clipKey(tNew, sNew), jsonToClipMap({ ...c, env: autoKeys(c.env) }))
     }
     for (const a of Object.values(json.arr)) {
       const tNew = tidMap.get(a.trackId)
-      if (tNew) arr.set(id8(), jsonToClipMap(a, { trackId: tNew, start: a.start }))
+      if (tNew) arr.set(id8(), jsonToClipMap({ ...a, env: autoKeys(a.env) }, { trackId: tNew, start: a.start }))
     }
   })
 }

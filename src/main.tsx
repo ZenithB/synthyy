@@ -1,6 +1,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
+import './state/playin'
 import { App } from './ui/App'
 import { idb, initIfEmpty, isDocEmpty, maybeTakeCarried, roomId, cleanupLegacyReturns, ensureFeedbackBus } from './state/doc'
 import { startP2P, setPresence, requestState } from './state/net'

@@ -1271,7 +1271,7 @@ pub fn build_graph_full(
         .collect();
 
     let meters = Arc::new(MeterBank::new(tracks.len(), gr_counter));
-    let modul = crate::modulation::build_mod_state(project, &track_ids, &scene_ids, sample_rate);
+    let modul = crate::modulation::build_mod_state(project, &track_ids, &scene_ids, sample_rate, &resolver);
     let midi_shared = Arc::new(MidiModShared::new(modul.midi_override_count(), project.tracks.len()));
     let midi_host = if modul.midi_override_count() > 0 {
         Some(MidiModHost::build(

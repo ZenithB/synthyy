@@ -4,15 +4,39 @@
 import React, { useSyncExternalStore } from 'react'
 import { startLearn, clearMapping, mappingOf, isLearning, subscribeLearn, learnVersion, LearnTarget } from '../audio/midilearn'
 import { enableMidi } from '../audio/input'
+import { paramAutomationCount, clearParamAutomation } from '../state/doc'
 import { ui, setUI } from '../state/store'
 import { Icon } from './icons'
 
 export function useLearn() { useSyncExternalStore(subscribeLearn, learnVersion) }
 
+/** The automation address of a control id (audio/controls.ts), if it has one. */
+function autoAddress(id: string): [string, string] | null {
+  const [d, t, a, b] = id.split('|')
+  switch (d) {
+    case 'inst': return [t, `inst||${a}`]
+    case 'fx': return [t, `fx|${a}|${b}`]
+    case 'mfx': return [t, `midi|${a}|${b}`]
+    case 'lfo': return b === 'hz' ? [t, `lfo|${a}|hz`] : null
+    case 'vol': return [t, 'mix||gain']
+    case 'pan': return [t, 'mix||pan']
+    case 'send': return [t, a === t ? 'send||F' : `send|${a}|lvl`]
+    case 'macro': return [t, `macro||${a}`]
+    case 'meta': return t === 'masterGain' ? ['master', 'mix||gain'] : null
+  }
+  return null
+}
+
 /** "MIDI learn" (+ "Clear MIDI" when mapped) for a right-click menu. */
 export function learnMenuItems(t: LearnTarget, label: string) {
   const m = mappingOf(t)
+  const auto = t.kind === 'ctl' ? autoAddress(t.id) : null
+  const places = auto ? paramAutomationCount(auto[0], auto[1]) : 0
   return [
+    ...(auto && places ? [{
+      label: <><Icon name="close" size={11} /> Clear all automation ({places} {places === 1 ? 'place' : 'places'})</>,
+      fn: () => clearParamAutomation(auto[0], auto[1]),
+    }] : []),
     {
       label: <><Icon name="keys" size={11} /> MIDI learn{m ? ` (now ${m})` : ''}</>,
       fn: () => {

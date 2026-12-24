@@ -679,6 +679,15 @@ class Engine implements EngineApi {
       return { spec, base, setter }
     }
     if (dest === 'send') {
+      if (fxId) {
+        // one bus's send knob: fxId = the bus's track id
+        const inp = fxId === t.get('id') ? null : this.busInputOf(fxId)
+        if (!inp) return null
+        if (!rec.busSends.has(fxId)) { const g = new Tone.Gain(0); rec.vol.connect(g); g.connect(inp); rec.busSends.set(fxId, g) }
+        const base = (t.get('sends') as Y.Map<number> | undefined)?.get(fxId) ?? 0
+        const spec = { key: 'send', label: 'Send', min: 0, max: 1, def: 0 } as any
+        return { spec, base, setter: (v: number) => rec.busSends.get(fxId)?.gain.rampTo(v, 0.02) }
+      }
       if (pkey === 'F') {
         // Feedback bus self-send (the ↺ loop level) — only exists on the F bus
         const fb = rec.fbSend
@@ -2737,6 +2746,8 @@ class Engine implements EngineApi {
     }
     const list = this.allTracks()
     let sendMod = false
+    const autoBus = new Set<string>()   // buses whose own send knob is automated
+    const noteKey = (k: string) => { if (k.startsWith('send|')) { const id = k.split('|')[1]; if (id) autoBus.add(id); else sendMod = true } }
     for (const t of list) {
       // direct LFO→send, or LFO→macro where that macro fans out to a send
       const macros = t.get('macros') as Y.Array<Y.Map<any>> | undefined
@@ -2749,22 +2760,22 @@ class Engine implements EngineApi {
       if ([...this.lfoCfgsOf(t.get('id') as string, t), ...this.envCfgsOf(t.get('id') as string, t)].some(l => l.on && l.targets.some(tg =>
         tg.dest === 'send' || (tg.dest === 'macro' && macroHasSend(tg.pkey))))) { sendMod = true; break }
     }
-    if (!sendMod && this.mode === 'session') {
+    if (this.mode === 'session') {
       for (const rec of this.built.values()) {
         if (!rec.partKey) continue
         const cm = clips.get(rec.partKey) as Y.Map<any> | undefined
-        if (cm && this.envEntriesOf(cm).some(([k]) => k.startsWith('send|'))) { sendMod = true; break }
+        if (cm) this.envEntriesOf(cm).forEach(([k]) => noteKey(k))
       }
-    } else if (!sendMod && this.mode === 'arr') {
-      sendMod = this.arrIndex().some(c => this.envEntriesOf(c.cm).some(([k]) => k.startsWith('send|')))
-        || list.some(t => this.autoEntriesOf(t.get('id') as string, t).some(([k]) => k.startsWith('send|')))
+    } else if (this.mode === 'arr') {
+      this.arrIndex().forEach(c => this.envEntriesOf(c.cm).forEach(([k]) => noteKey(k)))
+      list.forEach(t => this.autoEntriesOf(t.get('id') as string, t).forEach(([k]) => noteKey(k)))
     }
     const active = new Set<string>()
     for (const b of buses) {
       const bt = trackById(b.id)
       const send = bt?.get('send') as string | undefined   // built-in send marker (A/B/F)
       const ab = send === 'A' || send === 'B'               // only A/B carry per-track sendA/sendB
-      if (ab && sendMod) { active.add(b.id); continue }
+      if ((ab && sendMod) || autoBus.has(b.id)) { active.add(b.id); continue }
       for (const t of list) {
         if (t.get('id') === b.id) continue                  // self-send doesn't count as external input
         if (ab && (((t.get(send === 'B' ? 'sendB' : 'sendA') as number) ?? 0) > 0.0001)) { active.add(b.id); break }

@@ -11,7 +11,7 @@ import { grabNote } from '../audio/bank'
 import { routableInst, padRouteItems, padRouteName } from './padRoute'
 import {
   getClipMap, notesOf, addNote, addNotes, updateNotes, deleteNotes, setClipField, meta, trackById,
-  envPoints, setEnvPoints, followOf, setFollow, barTicks, beatTicks,
+  envPoints, envKeys, setEnvPoints, followOf, setFollow, barTicks, beatTicks,
 } from '../state/doc'
 import { setUI, ui, useUI, toast } from '../state/store'
 import { useY, useYShallow, subscribeFrame, edgeScrollVelocity } from './hooks'
@@ -24,7 +24,7 @@ import { clips, clipKey } from '../state/doc'
 import { Icon } from './icons'
 
 // Automation targets available for a track (continuous params only).
-import { autoTargets } from '../audio/params'
+import { withExisting } from '../audio/params'
 import { fitCanvas } from './canvas'
 
 const KEY_W = 48
@@ -204,7 +204,7 @@ export function PianoRoll() {
   const padRouteKey = isDrum && trackId ? drumNames.map((_, p) => padRouteName(trackId, p)).join('|') : ''
   const root = meta.get('root') ?? 9
   const scaleId = meta.get('scale') ?? 'minor'
-  const targetsList = autoTargets(trackId)
+  const targetsList = withExisting(trackId, clipMap ? envKeys(clipMap) : [])
   const autoTargetLabel = autoTarget ? (targetsList.find(t => t.key === autoTarget)?.label ?? '') : ''
 
   // ---- visible pitch rows (fold support) ----

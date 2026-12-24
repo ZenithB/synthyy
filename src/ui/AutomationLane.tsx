@@ -7,10 +7,11 @@
 //   • click a breakpoint → delete it
 
 import React, { useRef, useState } from 'react'
-import { trackAutoPoints, setTrackAutoPoints } from '../state/doc'
+import * as Y from 'yjs'
+import { trackAutoPoints, setTrackAutoPoints, trackAutoKeys, clearTrackLanes, envPoints, setEnvPoints } from '../state/doc'
 import { paramSpecAndValue, normOf } from '../audio/params'
 import { isLogSpec, normFromSpec } from '../audio/schema'
-import { beginVDrag } from './widgets'
+import { beginVDrag, openMenu } from './widgets'
 
 // Decade reference lines (10, 100, 1k…) inside a log spec's range — these are
 // what make the vertical scale visibly logarithmic for frequency/time/rate.
@@ -22,14 +23,18 @@ function decadeLines(min: number, max: number): number[] {
   return out.length > 1 ? out : []
 }
 
-export function AutomationLane({ trackId, paramKey, width, pxPerTick, height, snapTicks }: {
+export function AutomationLane({ trackId, paramKey, width, pxPerTick, height, snapTicks, clip }: {
   trackId: string; paramKey: string; width: number; pxPerTick: number; height: number; snapTicks: number
+  clip?: Y.Map<any>   // edit this clip's envelope instead of the track's lane
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [, force] = useState(0)
   const bump = () => force(n => n + 1)
 
-  const pts = trackAutoPoints(trackId, paramKey)
+  const read = () => clip ? envPoints(clip, paramKey) : trackAutoPoints(trackId, paramKey)
+  const write = (p: { t: number; v: number }[]) => { if (clip) setEnvPoints(clip, paramKey, p); else setTrackAutoPoints(trackId, paramKey, p) }
+  const maxT = clip ? Math.max(0, (clip.get('len') ?? 384) - 1) : Infinity
+  const pts = read()
   const sv = paramSpecAndValue(trackId, paramKey)
   const baseNorm = sv ? normOf(sv.spec, sv.value) : 0.75
   const logAxis = sv ? isLogSpec(sv.spec) : false
@@ -42,21 +47,21 @@ export function AutomationLane({ trackId, paramKey, width, pxPerTick, height, sn
     const r = svgRef.current!.getBoundingClientRect()
     return { x: (e.clientX - r.left) * (width / r.width), y: (e.clientY - r.top) * (height / r.height) }
   }
-  const tFromX = (x: number) => Math.max(0, Math.round((x / pxPerTick) / snapTicks) * snapTicks)
+  const tFromX = (x: number) => Math.min(maxT, Math.max(0, Math.round((x / pxPerTick) / snapTicks) * snapTicks))
   const vFromY = (y: number) => Math.max(0, Math.min(1, 1 - y / height))
 
   const onDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return
     e.stopPropagation()
     const { x, y } = loc(e)
-    let work = trackAutoPoints(trackId, paramKey)
+    let work = read()
     let idx = work.findIndex(p => Math.abs(xOf(p.t) - x) <= 6 && Math.abs(yOf(p.v) - y) <= 6)
     const isNew = idx < 0
     if (isNew) {
       const np = { t: tFromX(x), v: vFromY(y) }
       work = [...work.filter(p => p.t !== np.t), np].sort((a, b) => a.t - b.t)
       idx = work.findIndex(p => p === np)
-      setTrackAutoPoints(trackId, paramKey, work); bump()
+      write(work); bump()
     }
     let moved = false
     // keep our own `work` array + idx stable during the drag; commit sorted copies.
@@ -65,11 +70,11 @@ export function AutomationLane({ trackId, paramKey, width, pxPerTick, height, sn
         moved = true
         const m = loc(ev)
         work[idx] = { t: tFromX(m.x), v: vFromY(m.y) }
-        setTrackAutoPoints(trackId, paramKey, work.slice()); bump()
+        write(work.slice()); bump()
       },
       () => {
         if (!moved && !isNew) {   // a click on an existing point = delete it
-          setTrackAutoPoints(trackId, paramKey, work.filter((_, i) => i !== idx)); bump()
+          write(work.filter((_, i) => i !== idx)); bump()
         }
       },
     )
@@ -79,9 +84,16 @@ export function AutomationLane({ trackId, paramKey, width, pxPerTick, height, sn
     ? [`0,${yOf(pts[0].v)}`, ...pts.map(p => `${xOf(p.t)},${yOf(p.v)}`), `${width},${yOf(pts[pts.length - 1].v)}`].join(' ')
     : ''
 
+  const menu = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const items = [{ label: 'Clear this parameter’s automation', fn: () => { write([]); bump() } }]
+    if (!clip && trackAutoKeys(trackId).length > 1) items.push({ label: 'Clear every lane on this track', fn: () => { clearTrackLanes(trackId); bump() } })
+    openMenu(e, items)
+  }
+
   return (
-    <svg ref={svgRef} className="auto-svg" width={width} height={height} onPointerDown={onDown}
-      data-info={`Automation: click to add a point, drag to move, click a point to delete${logAxis ? ' · log (frequency) scale' : ''}`}>
+    <svg ref={svgRef} className="auto-svg" width={width} height={height} onPointerDown={onDown} onContextMenu={menu}
+      data-info={`Automation: click to add a point, drag to move, click a point to delete, right-click to clear it all${logAxis ? ' · log (frequency) scale' : ''}`}>
       {grid.map((gv, i) => {
         const y = yOf(normFromSpec(sv!.spec, gv))
         return (

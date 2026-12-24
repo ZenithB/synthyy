@@ -1,5 +1,6 @@
 // App shell: layout, global shortcuts, presence heartbeat, info-view hover.
 
+import { AutomationTab } from './AutomationTab'
 import React, { useEffect } from 'react'
 import { Topbar } from './Topbar'
 import { Browser } from './Browser'
@@ -221,9 +222,10 @@ export function App() {
           <div className="detail-tabs">
             <button className={`dtab ${detailTab === 'clip' ? 'on' : ''}`} onClick={() => setUI({ detailTab: 'clip' })} data-info="Edit the selected clip's notes">Clip</button>
             <button className={`dtab ${detailTab === 'devices' ? 'on' : ''}`} onClick={() => setUI({ detailTab: 'devices' })} data-info="The selected track's instrument & effect chain">Devices</button>
+            <button className={`dtab ${detailTab === 'auto' ? 'on' : ''}`} onClick={() => setUI({ detailTab: 'auto' })} data-info="Everything this clip automates. Record it: play the loop, hold Ctrl+Alt+Shift and move any control">Automation</button>
           </div>
           <div className="detail-body">
-            {detailTab === 'devices' ? <DeviceRack /> : (isAudioClip(getClipMap(selClip)) ? <AudioEditor /> : <PianoRoll />)}
+            {detailTab === 'devices' ? <DeviceRack /> : detailTab === 'auto' ? <AutomationTab /> : (isAudioClip(getClipMap(selClip)) ? <AudioEditor /> : <PianoRoll />)}
           </div>
         </div>
       )}

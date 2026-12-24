@@ -61,11 +61,14 @@ type OffTrack = {
   vol: Tone.Volume
   sendA: Tone.Gain
   sendB: Tone.Gain
+  busGains?: Map<string, Tone.Gain>   // per-bus sends, by bus id
   loopLen: number
   envEntries: [string, { t: number; v: number }[]][] | null
   // arrangement-scope track automation (absolute song ticks), mirrors the live
   // engine's autoEntriesOf; null on scene renders (those use clip envelopes)
   autoEntries: [string, { t: number; v: number }[]][] | null
+  // arrangement clips with their own envelopes: they win over the lanes while they play
+  arrEnvs?: { start: number; len: number; env: [string, { t: number; v: number }[]][] }[]
   fbGain: Tone.Gain | null   // Feedback bus self-send loop gain (send||F target)
   // live MIDI-fx modulation (LFO/macro → arp/chord/…): the same override + Part
   // regeneration the live engine does, so bounces match playback.
@@ -268,6 +271,13 @@ function resolveTarget(ot: OffTrack, dest: string, fxId: string, pkey: string) {
     return { spec, base, setter: (v: number) => { if (pkey === 'gain') ot.vol.volume.value = v; else ot.panner.pan.value = v } }
   }
   if (dest === 'send') {
+    if (fxId) {
+      // one bus's send knob (fxId = the bus's track id); no gain = not in this stem
+      const g = ot.busGains?.get(fxId)
+      if (!g) return null
+      const spec = { key: 'send', label: 'Send', min: 0, max: 1, def: 0 } as any
+      return { spec, base: ot.json.sends?.[fxId] ?? 0, setter: (v: number) => { g.gain.value = v } }
+    }
     if (pkey === 'F') {
       // Feedback bus self-send (loop gain) — created in the bus-routing block
       if (!ot.fbGain) return null
@@ -328,6 +338,11 @@ function resolveTarget(ot: OffTrack, dest: string, fxId: string, pkey: string) {
 }
 
 /** Per-frame modulation (sidechain tick + LFOs + scene automation), mirrors the live loop. */
+const arrEnvsOf = (project: ProjectJSON, tid: string) => {
+  const out = Object.values(project.arr).filter(a => a.trackId === tid && a.env)
+    .map(a => ({ start: a.start, len: a.len || BAR, env: Object.entries(a.env!).filter(([, p]) => p.length) })).filter(a => a.env.length)
+  return out.length ? out : undefined
+}
 function applyMod(ot: OffTrack, posTicks: number, audioTime: number, bpm: number, withAutomation: boolean) {
   ot.fx.forEach(f => f.dev.tick?.(posTicks, true, bpm, audioTime))   // offline time, NOT Tone.now()
 
@@ -351,6 +366,13 @@ function applyMod(ot: OffTrack, posTicks: number, audioTime: number, bpm: number
     autoNorm.set(k, envValueAt(pts, posTicks, 0))
     const [dest, fxId, pkey] = k.split('|')
     controlled.set(k, { dest, fxId: fxId || '', pkey })
+  }
+
+  if (ot.arrEnvs) for (const c of ot.arrEnvs) for (const [k, pts] of c.env) {
+    const under = posTicks >= c.start && posTicks < c.start + c.len
+    if (under) autoNorm.set(k, envValueAt(pts, posTicks - c.start, c.len))
+    // outside the clip the parameter goes back to its lane or plain value
+    if (!controlled.has(k)) { const [dest, fxId, pkey] = k.split('|'); controlled.set(k, { dest, fxId: fxId || '', pkey }) }
   }
 
   // per-frame delta for free-LFO phase integration (a synced target keeps its
@@ -570,6 +592,7 @@ async function renderBuffer(
     // master-bus effect chain (master → [fx…] → limiter) — applied to the FULL
     // mix only, mirroring live playback; individual stems stay pre-master.
     const masterOffFx: OffDevice[] = []
+    const masterById = new Map<string, { dev: OffDevice; f: NonNullable<ProjectJSON['masterFx']>[number] }>()
     let mtail: Tone.ToneAudioNode = master
     if (target.kind === 'mix') {
       ;(project.masterFx ?? []).forEach(f => {
@@ -578,6 +601,7 @@ async function renderBuffer(
         const out = new Tone.Volume(f.out ?? 0)
         Tone.connect(mtail, dev.in); Tone.connect(dev.out, out)
         masterOffFx.push(dev)
+        masterById.set(f.id || f.type, { dev, f })
         wireDuck(f, dev)
         mtail = out
       })
@@ -635,6 +659,7 @@ async function renderBuffer(
           scheduleClip(clip, 0, clip.len, true)
         }
       } else {
+        ot.arrEnvs = arrEnvsOf(project, tid)
         Object.values(project.arr).forEach(a => {
           if (a.trackId !== tid) return
           scheduleClip(a, a.start, a.len, false)   // bounded: play once across [start, start+len)
@@ -702,12 +727,13 @@ async function renderBuffer(
         const sends = ot.json.sends
         if (!sends) return
         for (const [bid, level] of Object.entries(sends)) {
-          if (!level || bid === idOf(ot)) continue   // self-loop handled above
+          if (bid === idOf(ot)) continue   // self-loop handled above; level 0 may be automated open
           const inp = busInputOf(bid)
           if (!inp) continue
           const g = new Tone.Gain(level)
           Tone.connect(ot.vol, g)
           Tone.connect(g, inp)
+          ;(ot.busGains ??= new Map()).set(bid, g)
         }
       })
       // 3) built-in A/B sends → the A/B buses (tagged json.send); gain already set
@@ -749,11 +775,23 @@ async function renderBuffer(
       })
     }
 
+    // master-bus automation lanes (full mix, song time), as the live engine
+    const masterLanes = target.kind !== 'mix' || scope.kind === 'scene' ? [] : Object.entries(project.masterAuto ?? {}).flatMap(([k, pts]) => {
+      if (!pts.length) return []
+      const [dest, fxId, pkey] = k.split('|')
+      const m = masterById.get(fxId)
+      const spec = dest === 'mix' ? (pkey === 'gain' ? mixSpec('gain') : undefined) : m && fxSchema(m.f.type).params.find(s => s.key === pkey)
+      if (!spec) return []
+      const set = dest === 'mix' ? (v: number) => { master.volume.value = v } : (v: number) => m!.dev.set(pkey, v)
+      return [(pos: number) => set(clamp(valueFromSpec(spec, envValueAt(pts, pos, 0)), spec.min, spec.max))]
+    })
+
     // per-frame modulation: sidechain ducking, LFOs, and (scene) automation
     const withAutomation = scope.kind === 'scene'
     transport.scheduleRepeat(time => {
       const posTicks = transport.getTicksAtTime(time)
       for (const ot of offTracks) applyMod(ot, posTicks, time, bpm, withAutomation)
+      masterLanes.forEach(f => f(posTicks))
       masterOffFx.forEach(d => d.tick?.(posTicks, true, bpm, time))   // offline time, NOT Tone.now()
     }, modStep(offTracks), 0)
 
@@ -837,6 +875,7 @@ async function renderTrackTap(
         if (entries.length) ot.autoEntries = entries
       }
       const tid = t.id ?? t.name
+      ot.arrEnvs = arrEnvsOf(project, tid)
       Object.values(project.arr).forEach(a => {
         if (a.trackId !== tid) return
         scheduleClip(a, a.start, a.len, false)

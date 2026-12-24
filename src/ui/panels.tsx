@@ -237,6 +237,7 @@ const SHORTCUTS: [string, string][] = [
   ['Arrows', 'Nudge notes (Shift = octave)'],
   ['Alt+drag', 'Copy notes / clips'],
   ['Shift+drag', 'Fine drag (knobs & timeline)'],
+  ['Hold Ctrl+Alt+Shift + move a control', 'Record automation while playing (Mac: Ctrl+Option+Shift)'],
   ['Double-click', 'Create / edit clips & notes'],
   ['Right-click', 'Context menus everywhere'],
 ]
@@ -346,6 +347,7 @@ export function StatusBar() {
   const octave = useUI(s => s.octave)
   const velo = useUI(s => s.velo)
   const recording = useUI(s => s.recording)
+  const playIn = useUI(s => s.playIn)
   // Live output-latency readout (refreshes — outputLatency only populates once
   // audio is flowing, so re-read it periodically rather than once at mount).
   const [latMs, setLatMs] = useState(0)
@@ -359,6 +361,7 @@ export function StatusBar() {
     <div className="statusbar">
       <span className="status-info">{info || 'Hover anything to learn what it does · double-click slots to make clips · A–K plays notes'}</span>
       <span className="status-right">
+        {playIn && <span className={`status-pill ${playIn === 'rec' ? 'rec' : ''}`}>{playIn === 'rec' ? <><i className="dot rec" />Recording automation</> : 'Move a control to record automation'}</span>}
         {recording && <span className="status-pill rec"><i className="dot rec" />REC</span>}
         <span className="status-pill" data-info="Computer-keyboard octave (Z/X) and velocity (C/V)">Oct {octave} · Vel {Math.round(velo * 100)}</span>
         {midi === 'available' && <button className="status-pill midi-btn" onClick={() => enableMidi()} data-info="Connect a MIDI controller (asks the browser for permission)">Enable MIDI</button>}

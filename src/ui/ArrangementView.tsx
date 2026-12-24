@@ -9,12 +9,12 @@ import { BAR, CLIP_COLORS, clamp, ticksToBBS } from '../types'
 import {
   tracks, arr, meta, addArrClip, moveArrClip, resizeArrClip, deleteArrClip,
   duplicateArrClip, setClipField, setLoopRegion, arrEndTicks, setTrackMix, clipToJSON,
-  clips, clipKey, setAutoOpen, setAutoParam, renameTrack, setMetaField, trackAutoKeys, masterAuto,
+  clips, clipKey, setAutoOpen, setAutoParam, renameTrack, setMetaField, trackAutoKeys, masterAuto, clearTrackLanes, setTrackAutoPoints,
   barTicks, beatTicks, isAudioClip, notesOf, setAudioField, mutate,
   markersList, addMarker, updateMarker, removeMarker, moveTrackBefore, trackById,
 } from '../state/doc'
 import { getSampleBuffer } from '../audio/samples'
-import { autoTargets } from '../audio/params'
+import { withExisting } from '../audio/params'
 import { AutomationLane } from './AutomationLane'
 import { engine } from '../audio/engine'
 import { setUI, ui, useUI, toast } from '../state/store'
@@ -792,8 +792,16 @@ export function ArrangementView() {
                     <select className="auto-select" value={r.autoParam}
                       onChange={e => setAutoParam(tid, e.target.value)}
                       data-info="Parameter automated by this lane · • marks parameters that already have automation">
-                      {autoTargets(tid).map(o => <option key={o.key} value={o.key}>{(autoKeys.has(o.key) ? '• ' : '') + o.label}</option>)}
+                      {withExisting(tid, [...new Set([...autoKeys, r.autoParam])]).map(o => <option key={o.key} value={o.key}>{(autoKeys.has(o.key) ? '• ' : '') + o.label}</option>)}
                     </select>
+                    {autoKeys.size > 0 && (
+                      <div className="arr-auto-clear">
+                        {autoKeys.has(r.autoParam) && <button className="tbtn" onClick={() => setTrackAutoPoints(tid, r.autoParam, [])}
+                          data-info="Clear all automation of the selected parameter on this track">Clear</button>}
+                        {[...autoKeys].some(k => k !== r.autoParam) && <button className="tbtn" onClick={() => clearTrackLanes(tid)}
+                          data-info="Clear every automation lane on this track">Clear all {autoKeys.size}</button>}
+                      </div>
+                    )}
                   </div>
                 )}
               </React.Fragment>

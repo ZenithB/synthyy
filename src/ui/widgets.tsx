@@ -105,7 +105,7 @@ export function Knob({ spec, value, onChange, size = 36, accent, disabled = fals
     const startNorm = norm
     setDrag(true)
     beginVDrag(
-      ev => onChange(fromNorm(startNorm + (startY - ev.clientY) / (ev.shiftKey ? 900 : 180), spec)),
+      ev => onChange(fromNorm(startNorm + (startY - ev.clientY) / (ev.shiftKey && !(ev.ctrlKey && ev.altKey) ? 900 : 180), spec)),
       () => setDrag(false),
     )
   }

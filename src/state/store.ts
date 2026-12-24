@@ -13,7 +13,7 @@ export type UIState = {
   selArrIds: string[]            // arrangement marquee multi-selection (clip ids)
   timeSel: [number, number] | null   // arrangement time-range selection (ticks)
   detailOpen: boolean
-  detailTab: 'clip' | 'devices'
+  detailTab: 'clip' | 'devices' | 'auto'
   detailHeight: number
   uiZoom: number
   gridTicks: number
@@ -25,6 +25,7 @@ export type UIState = {
   lane: 'vel' | 'prob'
   recording: boolean
   recQuantize: boolean
+  playIn: '' | 'armed' | 'rec'   // play-in automation (Ctrl+Alt+Shift held / writing)
   metronome: boolean
   theme: 'dark' | 'light'
   chatOpen: boolean
@@ -80,6 +81,7 @@ export const ui: UIState = {
   lane: 'vel',
   recording: false,
   recQuantize: true,
+  playIn: '',
   metronome: false,
   theme: savedTheme,
   chatOpen: false,
