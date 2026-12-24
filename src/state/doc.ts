@@ -63,9 +63,10 @@ export type ClipJSON = {
   env?: Record<string, { t: number; v: number }[]>
   follow?: { on: boolean; bars: number; action: number; chance: number }
 }
+// sampleId/sampleName: a loaded audio file (reverb: impulse response).
 // srcTrack/srcPitch: sidechain trigger source (duck fx) — track id ('' = tempo
 // mode) and pad index within a drum track (-1 = any note on the track).
-export type FxJSON = { id?: string; type: string; on: boolean; params: Record<string, number>; out?: number; srcTrack?: string; srcPitch?: number }
+export type FxJSON = { id?: string; type: string; on: boolean; params: Record<string, number>; out?: number; srcTrack?: string; srcPitch?: number; sampleId?: string; sampleName?: string }
 export type LfoJSON = { id?: string; on: number; shape: number; sync: number; rate: number; hz: number; depth: number; phase: number; dest: string; fxId: string; pkey: string; targets?: { dest: string; fxId: string; pkey: string }[] }
 /** Track envelope: `src` '' = this track's own notes, else a track id; `srcPitch` -1 = any note, else one drum pad. */
 export type EnvJSON = { id?: string; on: number; a: number; h: number; d: number; s: number; r: number; amt: number; vel: number; src?: string; srcPitch?: number; targets: { dest: string; fxId: string; pkey: string }[] }
@@ -174,10 +175,23 @@ function yFx(fx: FxJSON) {
   m.set('on', fx.on)
   m.set('out', fx.out ?? 0)
   if (fx.srcTrack) { m.set('srcTrack', fx.srcTrack); m.set('srcPitch', fx.srcPitch ?? -1) }
+  if (fx.sampleId) { m.set('sampleId', fx.sampleId); m.set('sampleName', fx.sampleName ?? '') }
   const pm = new Y.Map<number>()
   for (const [k, v] of Object.entries(fx.params)) pm.set(k, v)
   m.set('params', pm)
   return m
+}
+
+/** An effect as plain data: save, export, re-order and the desktop engine all
+ *  read this, so every field yFx() writes must be here. */
+function fxToJSON(f: Y.Map<any>): FxJSON {
+  const o: FxJSON = {
+    id: f.get('id'), type: f.get('type'), on: f.get('on'), out: f.get('out') ?? 0,
+    params: Object.fromEntries((f.get('params') as Y.Map<number>).entries()),
+  }
+  if (f.get('srcTrack')) { o.srcTrack = f.get('srcTrack'); o.srcPitch = f.get('srcPitch') ?? -1 }
+  if (f.get('sampleId')) { o.sampleId = f.get('sampleId'); o.sampleName = f.get('sampleName') ?? '' }
+  return o
 }
 
 function yLfo(l: LfoJSON) {
@@ -593,7 +607,7 @@ export function moveFx(trackId: string, fxId: string, dir: -1 | 1) {
     const j = i + dir
     if (i < 0 || j < 0 || j >= fx.length) return
     const f = fx.get(i)
-    const json = { id: f.get('id'), type: f.get('type'), on: f.get('on'), out: f.get('out') ?? 0, params: Object.fromEntries((f.get('params') as Y.Map<number>).entries()) }
+    const json = fxToJSON(f)
     fx.delete(i)
     fx.insert(j, [yFx(json)])
   })
@@ -605,6 +619,21 @@ export function setFxParam(trackId: string, fxId: string, key: string, val: numb
     if (!fx) return
     const i = fxIndexIn(fx, fxId)
     if (i >= 0) (fx.get(i).get('params') as Y.Map<number>).set(key, val)
+  })
+}
+
+/** Several effect params (and optionally its audio file) as one undo step.
+ *  sample null = remove the file, undefined = leave it. */
+export function setFxParams(trackId: string, fxId: string, params: Record<string, number>, label = 'Effect preset', sample?: { id: string; name: string } | null) {
+  mutate(label, () => {
+    const fx = fxArrayFor(trackId)
+    if (!fx) return
+    const i = fxIndexIn(fx, fxId)
+    if (i < 0) return
+    const f = fx.get(i), pm = f.get('params') as Y.Map<number>
+    for (const [k, v] of Object.entries(params)) if (pm.get(k) !== v) pm.set(k, v)
+    if (sample) { f.set('sampleId', sample.id); f.set('sampleName', sample.name) }
+    else if (sample === null) { f.delete('sampleId'); f.delete('sampleName') }
   })
 }
 
@@ -1677,10 +1706,7 @@ export function exportProject(): ProjectJSON {
       return {
         id: t.get('id'), name: t.get('name'), color: t.get('color'), kind: t.get('kind'),
         inst: instJson,
-        fx: (t.get('fx') as Y.Array<Y.Map<any>>).toArray().map(f => ({
-          id: f.get('id'), type: f.get('type'), on: f.get('on'), out: f.get('out') ?? 0,
-          params: Object.fromEntries((f.get('params') as Y.Map<number>).entries()),
-        })),
+        fx: (t.get('fx') as Y.Array<Y.Map<any>>).toArray().map(fxToJSON),
         gain: t.get('gain'), pan: t.get('pan'), mute: t.get('mute'), solo: t.get('solo'),
         sendA: t.get('sendA') ?? 0, sendB: t.get('sendB') ?? 0,
         ...(t.get('locked') ? { locked: true } : {}),
@@ -1711,10 +1737,7 @@ export function exportProject(): ProjectJSON {
       id: r.get('id'), name: r.get('name'), fxType: r.get('fxType'),
       params: Object.fromEntries((r.get('params') as Y.Map<number>).entries()), gain: r.get('gain') ?? 0,
     })),
-    masterFx: masterFx.toArray().map(f => ({
-      id: f.get('id'), type: f.get('type'), on: f.get('on'), out: f.get('out') ?? 0,
-      params: Object.fromEntries((f.get('params') as Y.Map<number>).entries()),
-    })),
+    masterFx: masterFx.toArray().map(fxToJSON),
     masterAuto: (() => { const o: Record<string, { t: number; v: number }[]> = {}; masterAuto.forEach((a, k) => { o[k] = (a as Y.Array<any>).toArray().map(p => ({ ...p })) }); return o })(),
   }
 }

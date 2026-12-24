@@ -28,6 +28,7 @@ pub mod pingpong;
 pub mod plate;
 pub mod reverb;
 pub mod shift;
+pub mod space;
 pub mod stutter;
 pub mod trem;
 pub mod vib;
@@ -47,7 +48,7 @@ pub fn make_effect(type_: &str) -> Option<Box<dyn EffectDsp>> {
         "eq" => Box::new(eq::EqFx::new()),
         "filter" => Box::new(filter::FilterFx::new()),
         "delay" => Box::new(delay::DelayFx::new()),
-        "reverb" => Box::new(reverb::ReverbFx::new()),
+        "reverb" => Box::new(reverb::ReverbDevice::new()),
         "plate" => Box::new(plate::PlateFx::new()),
         "eq7" => Box::new(eq7::Eq7Fx::new()),
         "chorus" => Box::new(chorus::ChorusFx::new()),

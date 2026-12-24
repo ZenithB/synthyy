@@ -20,6 +20,7 @@ No auto-deploys from this repo. **Never break the web build** — the Tauri webv
 - `src/state/doc.ts` — Yjs document: tracks, clips, scenes, arrangement, buses, masterFx/masterAuto, undo scope
 - `public/sf-fx.js`, `public/sf-mbdyn.js` — AudioWorklets. **These are the canonical DSP**; Tone composites are fallback/spec. Do not reintroduce Tone PitchShift's tuning fudge
 - **Velcro** (wavetable synth, `docs/VELCRO.md`) is the one device with a SINGLE DSP: Rust in `crates/sf-dsp/src/inst/velcro`, compiled to `public/velcro.wasm` for the browser. After touching it or `src/audio/velcro/params.ts` run `npm run velcro` (the web build fails if the wasm is stale). Its params are append-only and stored sparse
+- **Reverb** (`docs/REVERB.md`): type Classic is the original in each engine; all other types share ONE Rust DSP, `crates/sf-dsp/src/fx/space`, compiled to `public/space.wasm`. After touching it run `npm run space`
 - Timing: tick-based, PPQ = 96, 4/4 (`src/types.ts`)
 
 ## Hard rules

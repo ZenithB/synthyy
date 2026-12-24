@@ -20,7 +20,7 @@ import { useY, useRaf } from './hooks'
 import { Knob, openMenu, beginVDrag, MenuItem, learnContext, CtlBadge } from './widgets'
 import { ctlSpec, paramRange } from '../audio/controls'
 import {
-  INSTRUMENTS, EFFECTS, instSchema, fxSchema, defaultsFor, fxByGroup,
+  fxTargets, INSTRUMENTS, EFFECTS, instSchema, fxSchema, defaultsFor, fxByGroup,
   LFO_SHAPES, LFO_DIVS, LFO_PARAMS, ENV_PARAMS, NoteEnv, MIDI_FX, midiFxSchema, mixSpec, fmtPct, fmtDb, ParamSpec,
   EQ7_BANDS, EQ7_FREQS, eq7BandType, RATE_MODES, RATE_SYNC_SPEC, RATE_HI_SPEC,
 } from '../audio/schema'
@@ -30,6 +30,7 @@ import { saveUserPreset } from '../userlib'
 import { loadBankOntoDrums } from './bankdrop'
 import { grabNote } from '../audio/bank'
 import { KitbashPanel } from './Kitbash'
+import { ReverbCard } from './ReverbCard'
 import { VelcroCard } from './velcro/VelcroWindow'
 import { learnMenuItems, LearnBadge } from './midiLearnMenu'
 import { padRouteItems, PadRouteBadge } from './padRoute'
@@ -102,7 +103,7 @@ function modTargets(track: Y.Map<any>): ModTarget[] {
     out.push({ dest: 'inst', fxId: '', pkey: p.key, label: p.group ? p.label : `${instSch.label} · ${p.label}`, group: p.group?.replace(/^(Env|LFO|Matrix|FX) \d+$/, '$1') }))
   ;(track.get('fx') as Y.Array<Y.Map<any>>).forEach(f => {
     const sch = fxSchema(f.get('type'))
-    sch.params.filter(p => !p.steps).forEach(p =>
+    fxTargets(f.get('type'), f.get('params')).forEach(p =>
       out.push({ dest: 'fx', fxId: f.get('id'), pkey: p.key, label: `${sch.label} · ${p.label}` }))
   })
   out.push({ dest: 'send', fxId: '', pkey: 'A', label: 'Mix · Send A' })
@@ -817,6 +818,8 @@ function FxCard({ trackId, fx }: { trackId: string; fx: Y.Map<any> }) {
         <MultibandCard trackId={trackId} fxId={fxId} params={params} />
       ) : type === 'eq7' ? (
         <Eq7Card trackId={trackId} fxId={fxId} params={params} />
+      ) : type === 'reverb' ? (
+        <ReverbCard trackId={trackId} fxId={fxId} fx={fx} name={tname(trackId)} />
       ) : (
         <>
           <div className="knob-row">

@@ -20,6 +20,30 @@ export type ParamSpec = {
   fixed?: boolean          // structural: not offered as a modulation target
 }
 
+/** Reverb types; saved as numbers, so append only. */
+export const REVERB_MODES = ['Classic', 'Room', 'Hall', 'Nebula', 'Plate', 'Chamber', 'Real space', 'Impulse file']
+/** Does this reverb param do anything in this Type? (card, LFO/automation menus) */
+export function reverbUses(mode: number, key: string): boolean {
+  if (key === 'size') return mode !== 7
+  if (key === 'mix' || key === 'mode') return true
+  const algo = mode >= 1 && mode <= 3
+  switch (key) {
+    case 'plate': return mode === 4
+    case 'chamber': return mode === 5
+    case 'place': return mode === 6
+    case 'mic': case 'spk': return mode === 5 || mode === 6
+    case 'early': return mode === 1 || mode === 2 || mode === 5 || mode === 6
+    case 'diff': case 'dens': return mode >= 1 && mode <= 6
+    case 'freeze': return mode === 1 || mode === 2
+    case 'rev': return mode >= 4
+    case 'len': return mode === 7
+    default: return mode >= 1 && (algo || mode >= 4)
+  }
+}
+/** An effect's params that can be modulated or automated right now. */
+export const fxTargets = (type: string, p: { get(k: string): number | undefined }) =>
+  fxSchema(type).params.filter(s => !s.steps && (type !== 'reverb' || reverbUses(p.get('mode') ?? 0, s.key)))
+const fmtMs = (v: number) => (v < 0.01 ? `${(v * 1000).toFixed(1)}ms` : v < 1 ? `${Math.round(v * 1000)}ms` : `${v.toFixed(2)}s`)
 export const fmtHz = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}Hz`)
 // Low-mode rate: 2 decimals below 10Hz, 1 decimal up to 300Hz
 export const fmtRate = (v: number) => `${v < 10 ? v.toFixed(2) : v.toFixed(1)}Hz`
@@ -312,8 +336,41 @@ export const EFFECTS: EffectSchema[] = [
   {
     type: 'reverb', label: 'Reverb', icon: 'reverb', group: 'Temporal',
     params: [
-      { key: 'size', label: 'Size', min: 0.2, max: 10, def: 2.2, exp: true, fmt: fmtSec },
+      { key: 'size', label: 'Decay', min: 0.2, max: 10, def: 2.2, exp: true, fmt: fmtSec },
       { key: 'mix', label: 'Mix', min: 0, max: 1, def: 0.3, fmt: fmtPct },
+      // Everything below only acts when Type is not Classic (docs/REVERB.md).
+      // Classic is the original reverb, so projects without these keys sound
+      // as they always did. Mirrored by PARAMS in crates/sf-dsp fx/space.
+      { key: 'mode', label: 'Type', min: 0, max: 7, def: 0, int: true, steps: REVERB_MODES, menu: true, fixed: true },
+      { key: 'plate', label: 'Plate', min: 0, max: 3, def: 0, int: true, steps: ['Bright steel', 'Warm steel', 'Tight steel', 'Dark steel'], menu: true, fixed: true },
+      { key: 'chamber', label: 'Chamber', min: 0, max: 2, def: 0, int: true, steps: ['Tiled', 'Mirrored', 'Stone'], menu: true, fixed: true },
+      { key: 'place', label: 'Space', min: 0, max: 8, def: 2, int: true, steps: ['Studio', 'Drum room', 'Concert hall', 'Cathedral', 'Stairwell', 'Tunnel', 'Water tank', 'Open air', 'Spring tank'], menu: true, fixed: true },
+      { key: 'space', label: 'Size', min: 0, max: 1, def: 0.5, fmt: fmtPct },
+      { key: 'pre', label: 'PreDelay', min: 0.0005, max: 2, def: 0.02, exp: true, fmt: fmtMs },
+      { key: 'preSync', label: 'Pre Sync', min: 0, max: 12, def: 0, int: true, steps: ['Free', '1/64', '1/32T', '1/32', '1/16T', '1/16', '1/8T', '1/8', '1/8D', '1/4', '1/4D', '1/2', '1 bar'], menu: true },
+      { key: 'preFb', label: 'Feedback', min: 0, max: 1, def: 0, fmt: fmtPct },
+      { key: 'wow', label: 'Tape Wow', min: 0, max: 1, def: 0, fmt: fmtPct },
+      { key: 'drive', label: 'Drive', min: 0, max: 1, def: 0, fmt: fmtPct },
+      { key: 'verb', label: 'Reverb Amt', min: 0, max: 1, def: 1, fmt: fmtPct },
+      { key: 'loCut', label: 'Low Cut', min: 20, max: 6400, def: 20, exp: true, fmt: fmtHz },
+      { key: 'hiCut', label: 'High Cut', min: 500, max: 20000, def: 20000, exp: true, fmt: fmtHz },
+      { key: 'diff', label: 'Diffusion', min: 0, max: 1, def: 0.7, fmt: fmtPct },
+      { key: 'dens', label: 'Density', min: 0, max: 1, def: 1, int: true, steps: ['Sparse', 'Dense'], menu: true },
+      { key: 'early', label: 'Early/Late', min: 0, max: 1, def: 0.5, fmt: v => v > 0.505 ? `early ${Math.round((v - 0.5) * 200)}` : v < 0.495 ? `late ${Math.round((0.5 - v) * 200)}` : 'even' },
+      { key: 'dampType', label: 'Damping', min: 0, max: 7, def: 0, int: true, steps: ['Air', 'Curtains', 'Carpet', 'Plate damper', 'Bass trap', 'Both ends', 'Hollow', 'Hard walls'], menu: true },
+      { key: 'damp', label: 'Damp', min: 0, max: 1, def: 0.3, fmt: fmtPct },
+      { key: 'dampHz', label: 'Damp Freq', min: 150, max: 16000, def: 5000, exp: true, fmt: fmtHz },
+      { key: 'bass', label: 'Bass Decay', min: 0.25, max: 2.5, def: 1, exp: true, fmt: v => `x${v.toFixed(2)}` },
+      { key: 'mod', label: 'Mod', min: 0, max: 1, def: 0.2, fmt: fmtPct },
+      { key: 'rate', label: 'Mod Rate', min: 0.05, max: 8, def: 0.5, exp: true, fmt: fmtRate },
+      { key: 'treble', label: 'Treble', min: -12, max: 12, def: 0, fmt: v => `${v > 0 ? '+' : ''}${v.toFixed(1)}dB` },
+      { key: 'width', label: 'Width', min: 0, max: 2, def: 1, fmt: fmtPct },
+      { key: 'duck', label: 'Duck', min: 0, max: 1, def: 0, fmt: fmtPct },
+      { key: 'freeze', label: 'Freeze', min: 0, max: 1, def: 0, fmt: v => (v >= 0.5 ? 'On' : 'Off') },
+      { key: 'mic', label: 'Mics', min: 0, max: 2, def: 1, int: true, steps: ['Close', 'Middle', 'Far wall'], menu: true },
+      { key: 'spk', label: 'Speaker', min: 0, max: 1, def: 0, int: true, steps: ['Full range', 'Horn'], menu: true },
+      { key: 'rev', label: 'Reverse', min: 0, max: 1, def: 0, int: true, steps: ['Off', 'On'] },
+      { key: 'len', label: 'Length', min: 0.25, max: 1.5, def: 1, fmt: fmtPct },
     ],
   },
   {

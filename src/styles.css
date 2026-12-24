@@ -631,6 +631,22 @@ button { cursor: pointer; background: none; border: none; }
 .gr-fill { position: absolute; right: 0; top: 0; bottom: 0; width: 0%; background: var(--warn); border-radius: 3px; }
 .gr-val { font-size: 10px; color: var(--dim); font-variant-numeric: tabular-nums; min-width: 32px; text-align: right; }
 
+/* ---------------- reverb ---------------- */
+.rv-top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 8px; margin-bottom: 6px; }
+.rv-top .fx-menu { align-items: flex-start; }
+.rv-top .device-select { max-width: 130px; }
+.rv { display: flex; gap: 10px; align-items: flex-start; }
+.rv .rv-left { width: 272px; flex-shrink: 0; }
+.rv .rv-secs { width: 740px; margin-top: 0; }
+.rv-graph { display: block; background: var(--bg0); border: 1px solid var(--border); border-radius: 6px; }
+.rv-graph text { fill: var(--dim); font-size: 9px; }
+.rv-line { fill: none; stroke-width: 1.6; }
+.rv-secs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.rv-sec { border: 1px solid var(--border); border-radius: 6px; padding: 3px 5px 4px; }
+.rv-sec > span { display: block; font-size: 10px; color: var(--dim); margin-bottom: 2px; }
+.rv-sec > div { display: flex; gap: 2px 4px; align-items: flex-start; }
+.rv-file { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; padding-bottom: 4px; }
+
 /* ---------------- multiband dynamics ---------------- */
 .mbcomp-device { min-width: 462px; }
 .mbcomp-device .device-title .icon { color: var(--accent2); }

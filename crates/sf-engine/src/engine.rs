@@ -899,6 +899,8 @@ mod tests {
             params,
             out: None,
             src_track: None,
+            sample_id: None,
+            sample_name: None,
             src_pitch: None,
         }];
         p

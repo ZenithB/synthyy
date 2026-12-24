@@ -13,7 +13,7 @@
 import * as Tone from 'tone'
 import { BAR, PPQ, Note, clamp } from '../types'
 import { exportProject, arrEndTicks, meta as docMeta, ProjectJSON, TrackJSON, ClipJSON, FxJSON } from '../state/doc'
-import { makeInstrument, makeEffect, setRateBpm, Inst, Fx, kitbashBuffers, loadVelcroModule } from './devices'
+import { makeInstrument, makeEffect, setRateBpm, Inst, Fx, kitbashBuffers, loadVelcroModule, loadSpaceModule } from './devices'
 import { instSchema, fxSchema, mixSpec, lfoShapeValue, NoteEnv, LFO_DIV_TICKS, LFO_PARAMS, midiFxSchema, valueFromSpec } from './schema'
 import { applyMidiFx } from './midifx'
 import { getSampleBuffer } from './samples'
@@ -107,8 +107,8 @@ type OffDevice = { in: Tone.ToneAudioNode; out: Tone.ToneAudioNode; set: (k: str
 // Tone.Reverb generates its impulse response with a NESTED Tone.Offline render,
 // which aborts inside our outer offline render. Build reverb as a Convolver fed a
 // synthesized decaying-noise IR + a dry/wet mix instead (no nested rendering).
-function makeOffDevice(type: string, params: Record<string, number>): OffDevice {
-  if (type === 'reverb') {
+function makeOffDevice(type: string, params: Record<string, number>, sampleId?: string): OffDevice {
+  if (type === 'reverb' && Math.round(params.mode ?? 0) === 0) {
     const ctx = Tone.getContext().rawContext as unknown as BaseAudioContext
     const decay = Math.max(0.1, params.size ?? 2.2)
     const len = Math.max(1, Math.floor(decay * ctx.sampleRate))
@@ -129,7 +129,7 @@ function makeOffDevice(type: string, params: Record<string, number>): OffDevice 
     Tone.connect(input, conv); Tone.connect(conv, wet); wet.connect(output)
     return { in: input, out: output, set: (k, v) => { if (k === 'mix') { wet.gain.value = v; dry.gain.value = 1 - v } } }
   }
-  const fx = makeEffect(type, params)
+  const fx = makeEffect(type, params, sampleId ? getSampleBuffer(sampleId) : undefined)
   return { in: fx.node, out: fx.node, set: fx.set, tick: fx.tick, trigger: fx.trigger }
 }
 
@@ -160,8 +160,11 @@ async function registerOfflineWorklets(project: ProjectJSON, onlyTrack?: TrackJS
   const needVelcro = onlyTrack
     ? onlyTrack.inst?.type === 'velcro'
     : project.tracks.some(t => t.inst?.type === 'velcro')
+  // Reverb with a Type other than Classic (returns included)
+  const isSpace = (type: string, p: Record<string, number>) => type === 'reverb' && Math.round(p.mode ?? 0) !== 0
+  const needSpace = all.some(f => isSpace(f.type, f.params)) || (!onlyTrack && (project.returns ?? []).some(r => isSpace(r.fxType, r.params)))
   const needFx = all.some(f => SF_FX_TYPES.includes(f.type))
-  if (!needMb && !needGate && !needDestroyer && !needFx && need4.length === 0 && !needKitbash && !needDrive && !needVelcro) return
+  if (!needMb && !needGate && !needDestroyer && !needFx && need4.length === 0 && !needKitbash && !needDrive && !needVelcro && !needSpace) return
   const ctx = Tone.getContext()
   if (!(ctx.rawContext as any)?.audioWorklet) return
   const load = async (url: string) => {
@@ -181,6 +184,7 @@ async function registerOfflineWorklets(project: ProjectJSON, onlyTrack?: TrackJS
   for (const t of need4) await load(`/sf-${t}.js`)
   if (needKitbash) await load('/sf-kitbash.js')
   if (needVelcro) { await loadVelcroModule(); await load('/sf-velcro.js') }
+  if (needSpace) { await loadSpaceModule(); await load('/sf-space.js') }
   if (needDrive) await load('/sf-drive.js')
   if (needFx) await load('/sf-fx.js')
 }
@@ -210,7 +214,7 @@ function buildOffTrack(t: TrackJSON, master: Tone.Volume, returnInputs: Tone.Ton
   const fx: OffFx[] = []
   t.fx.forEach(f => {
     if (!f.on) return
-    const dev = makeOffDevice(f.type, f.params)
+    const dev = makeOffDevice(f.type, f.params, f.sampleId)
     fx.push({ id: f.id || f.type, type: f.type, dev, out: new Tone.Volume(f.out ?? 0) })
   })
   const rawCtx = Tone.getContext().rawContext as unknown as BaseAudioContext
@@ -570,7 +574,7 @@ async function renderBuffer(
     if (target.kind === 'mix') {
       ;(project.masterFx ?? []).forEach(f => {
         if (!f.on) return
-        const dev = makeOffDevice(f.type, f.params)
+        const dev = makeOffDevice(f.type, f.params, f.sampleId)
         const out = new Tone.Volume(f.out ?? 0)
         Tone.connect(mtail, dev.in); Tone.connect(dev.out, out)
         masterOffFx.push(dev)

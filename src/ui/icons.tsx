@@ -115,6 +115,7 @@ const ICONS: Record<string, React.ReactNode> = {
     <circle cx="4.6" cy="11" r="1.5" {...F} /><circle cx="11.4" cy="11" r="1.5" {...F} />
     <path d="M4.4 8.6 C6.8 5.2, 9.2 5.2, 11.6 8.6" />
   </>,
+  freeze: <path d="M8 2 V14 M2.8 5 L13.2 11 M13.2 5 L2.8 11 M6.4 3 L8 4.6 L9.6 3 M6.4 13 L8 11.4 L9.6 13" />,
   reverse: <>
     <path d="M13 7 A5.4 5.4 0 0 0 4.3 4.5 M4 1.8 v3 h3" />
     <path d="M3 9 A5.4 5.4 0 0 0 11.7 11.5 M12 14.2 v-3 h-3" />

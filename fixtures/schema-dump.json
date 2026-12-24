@@ -20279,7 +20279,7 @@
       "params": [
         {
           "key": "size",
-          "label": "Size",
+          "label": "Decay",
           "min": 0.2,
           "max": 10,
           "def": 2.2,
@@ -20291,6 +20291,306 @@
           "min": 0,
           "max": 1,
           "def": 0.3
+        },
+        {
+          "key": "mode",
+          "label": "Type",
+          "min": 0,
+          "max": 7,
+          "def": 0,
+          "int": true,
+          "steps": [
+            "Classic",
+            "Room",
+            "Hall",
+            "Nebula",
+            "Plate",
+            "Chamber",
+            "Real space",
+            "Impulse file"
+          ]
+        },
+        {
+          "key": "plate",
+          "label": "Plate",
+          "min": 0,
+          "max": 3,
+          "def": 0,
+          "int": true,
+          "steps": [
+            "Bright steel",
+            "Warm steel",
+            "Tight steel",
+            "Dark steel"
+          ]
+        },
+        {
+          "key": "chamber",
+          "label": "Chamber",
+          "min": 0,
+          "max": 2,
+          "def": 0,
+          "int": true,
+          "steps": [
+            "Tiled",
+            "Mirrored",
+            "Stone"
+          ]
+        },
+        {
+          "key": "place",
+          "label": "Space",
+          "min": 0,
+          "max": 8,
+          "def": 2,
+          "int": true,
+          "steps": [
+            "Studio",
+            "Drum room",
+            "Concert hall",
+            "Cathedral",
+            "Stairwell",
+            "Tunnel",
+            "Water tank",
+            "Open air",
+            "Spring tank"
+          ]
+        },
+        {
+          "key": "space",
+          "label": "Size",
+          "min": 0,
+          "max": 1,
+          "def": 0.5
+        },
+        {
+          "key": "pre",
+          "label": "PreDelay",
+          "min": 0.0005,
+          "max": 2,
+          "def": 0.02,
+          "exp": true
+        },
+        {
+          "key": "preSync",
+          "label": "Pre Sync",
+          "min": 0,
+          "max": 12,
+          "def": 0,
+          "int": true,
+          "steps": [
+            "Free",
+            "1/64",
+            "1/32T",
+            "1/32",
+            "1/16T",
+            "1/16",
+            "1/8T",
+            "1/8",
+            "1/8D",
+            "1/4",
+            "1/4D",
+            "1/2",
+            "1 bar"
+          ]
+        },
+        {
+          "key": "preFb",
+          "label": "Feedback",
+          "min": 0,
+          "max": 1,
+          "def": 0
+        },
+        {
+          "key": "wow",
+          "label": "Tape Wow",
+          "min": 0,
+          "max": 1,
+          "def": 0
+        },
+        {
+          "key": "drive",
+          "label": "Drive",
+          "min": 0,
+          "max": 1,
+          "def": 0
+        },
+        {
+          "key": "verb",
+          "label": "Reverb Amt",
+          "min": 0,
+          "max": 1,
+          "def": 1
+        },
+        {
+          "key": "loCut",
+          "label": "Low Cut",
+          "min": 20,
+          "max": 6400,
+          "def": 20,
+          "exp": true
+        },
+        {
+          "key": "hiCut",
+          "label": "High Cut",
+          "min": 500,
+          "max": 20000,
+          "def": 20000,
+          "exp": true
+        },
+        {
+          "key": "diff",
+          "label": "Diffusion",
+          "min": 0,
+          "max": 1,
+          "def": 0.7
+        },
+        {
+          "key": "dens",
+          "label": "Density",
+          "min": 0,
+          "max": 1,
+          "def": 1,
+          "int": true,
+          "steps": [
+            "Sparse",
+            "Dense"
+          ]
+        },
+        {
+          "key": "early",
+          "label": "Early/Late",
+          "min": 0,
+          "max": 1,
+          "def": 0.5
+        },
+        {
+          "key": "dampType",
+          "label": "Damping",
+          "min": 0,
+          "max": 7,
+          "def": 0,
+          "int": true,
+          "steps": [
+            "Air",
+            "Curtains",
+            "Carpet",
+            "Plate damper",
+            "Bass trap",
+            "Both ends",
+            "Hollow",
+            "Hard walls"
+          ]
+        },
+        {
+          "key": "damp",
+          "label": "Damp",
+          "min": 0,
+          "max": 1,
+          "def": 0.3
+        },
+        {
+          "key": "dampHz",
+          "label": "Damp Freq",
+          "min": 150,
+          "max": 16000,
+          "def": 5000,
+          "exp": true
+        },
+        {
+          "key": "bass",
+          "label": "Bass Decay",
+          "min": 0.25,
+          "max": 2.5,
+          "def": 1,
+          "exp": true
+        },
+        {
+          "key": "mod",
+          "label": "Mod",
+          "min": 0,
+          "max": 1,
+          "def": 0.2
+        },
+        {
+          "key": "rate",
+          "label": "Mod Rate",
+          "min": 0.05,
+          "max": 8,
+          "def": 0.5,
+          "exp": true
+        },
+        {
+          "key": "treble",
+          "label": "Treble",
+          "min": -12,
+          "max": 12,
+          "def": 0
+        },
+        {
+          "key": "width",
+          "label": "Width",
+          "min": 0,
+          "max": 2,
+          "def": 1
+        },
+        {
+          "key": "duck",
+          "label": "Duck",
+          "min": 0,
+          "max": 1,
+          "def": 0
+        },
+        {
+          "key": "freeze",
+          "label": "Freeze",
+          "min": 0,
+          "max": 1,
+          "def": 0
+        },
+        {
+          "key": "mic",
+          "label": "Mics",
+          "min": 0,
+          "max": 2,
+          "def": 1,
+          "int": true,
+          "steps": [
+            "Close",
+            "Middle",
+            "Far wall"
+          ]
+        },
+        {
+          "key": "spk",
+          "label": "Speaker",
+          "min": 0,
+          "max": 1,
+          "def": 0,
+          "int": true,
+          "steps": [
+            "Full range",
+            "Horn"
+          ]
+        },
+        {
+          "key": "rev",
+          "label": "Reverse",
+          "min": 0,
+          "max": 1,
+          "def": 0,
+          "int": true,
+          "steps": [
+            "Off",
+            "On"
+          ]
+        },
+        {
+          "key": "len",
+          "label": "Length",
+          "min": 0.25,
+          "max": 1.5,
+          "def": 1
         }
       ]
     },

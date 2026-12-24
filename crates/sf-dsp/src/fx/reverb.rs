@@ -29,6 +29,7 @@
 //! Schema (`src/audio/schema.ts` "reverb"): size 0.2..10 s (def 2.2),
 //! mix 0..1 (def 0.3).
 
+use super::space::SpaceVerb;
 use crate::traits::EffectDsp;
 use crate::util::{DelayLine, Smoother};
 
@@ -235,6 +236,77 @@ impl EffectDsp for ReverbFx {
         }
         self.tap_gain.snap(self.tap_gain.target());
         self.mix.snap(self.mix.target());
+    }
+}
+
+/// The `reverb` device: Classic above when `mode` is 0 (every project saved
+/// before the modes existed), otherwise the extended reverb in `space`.
+pub struct ReverbDevice {
+    classic: ReverbFx,
+    space: SpaceVerb,
+    /// 0 = Classic sounding, 1 = extended; moves over ~20 ms on a mode change
+    blend: f32,
+    step: f32,
+}
+
+impl Default for ReverbDevice {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl ReverbDevice {
+    pub fn new() -> Self {
+        Self { classic: ReverbFx::new(), space: SpaceVerb::new(), blend: 0.0, step: 0.001 }
+    }
+}
+impl EffectDsp for ReverbDevice {
+    fn prepare(&mut self, sample_rate: f32) {
+        self.classic.prepare(sample_rate);
+        self.space.prepare(sample_rate);
+        self.step = 1.0 / (0.02 * sample_rate.max(1.0));
+        self.blend = 0.0;
+    }
+    fn set_param(&mut self, key: &str, value: f32) {
+        self.classic.set_param(key, value);
+        self.space.set_param(key, value);
+    }
+    fn set_sample(&mut self, buf: Option<std::sync::Arc<crate::sample::SampleBuf>>) {
+        self.space.set_sample(buf);
+    }
+    fn settle(&mut self) {
+        self.space.settle();
+        self.blend = if self.space.active() { 1.0 } else { 0.0 };
+    }
+    fn tick(&mut self, pos: f64, playing: bool, bpm: f64) {
+        self.space.tick(pos, playing, bpm);
+    }
+    fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let to = if self.space.wants_classic() || !self.space.active() { 0.0 } else { 1.0 };
+        if self.blend == to {
+            if to == 0.0 {
+                self.classic.process(l, r);
+            } else {
+                self.space.process(l, r);
+            }
+            return;
+        }
+        for (l, r) in l.chunks_mut(64).zip(r.chunks_mut(64)) {
+            let n = l.len();
+            let (mut a, mut b) = ([0.0f32; 64], [0.0f32; 64]);
+            a[..n].copy_from_slice(l);
+            b[..n].copy_from_slice(r);
+            self.classic.process(&mut a[..n], &mut b[..n]);
+            self.space.process(l, r);
+            for i in 0..n {
+                self.blend = if to > self.blend { (self.blend + self.step).min(to) } else { (self.blend - self.step).max(to) };
+                l[i] = a[i] + (l[i] - a[i]) * self.blend;
+                r[i] = b[i] + (r[i] - b[i]) * self.blend;
+            }
+        }
+    }
+    fn reset(&mut self) {
+        self.classic.reset();
+        self.space.reset();
     }
 }
 

@@ -245,6 +245,9 @@ class NativeEngine implements EngineApi {
         if (m) for (const sid of Object.values(m)) { if (sid) ids.add(sid as string) }
       }
     }
+    const scanFx = (l: any[] | undefined) => { for (const f of l ?? []) if (f.sampleId) ids.add(f.sampleId) }
+    for (const t of p.tracks ?? []) scanFx(t.fx)
+    scanFx(p.masterFx)
     const scanClip = (c: any) => { if (c?.audio?.sampleId) ids.add(c.audio.sampleId) }
     for (const c of Object.values(p.clips ?? {})) scanClip(c)
     for (const a of Object.values(p.arr ?? {})) scanClip(a) // arr flattens clip fields
@@ -363,6 +366,7 @@ class NativeEngine implements EngineApi {
           ev.changes.keys.forEach((_c, k) => {
             const v = (ev.target as Y.Map<number>).get(k)
             if (typeof v === 'number') this.paramSet('track', tid, fxId, k, v)
+            if (k === 'mode') this.scheduleRepush()   // reverb type: memory is set up at graph build
           })
         } else if (path[1] === 'fx' && path.length === 3) {
           const fxMap = (t.get('fx') as Y.Array<Y.Map<any>>).get(path[2] as number)
@@ -395,6 +399,7 @@ class NativeEngine implements EngineApi {
           ev.changes.keys.forEach((_c, k) => {
             const v = (ev.target as Y.Map<number>).get(k)
             if (typeof v === 'number') this.paramSet('master', '', fxId, k, v)
+            if (k === 'mode') this.scheduleRepush()
           })
         } else if (path.length === 1) {
           const fxMap = masterFx.get(path[0] as number)

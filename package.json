@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && node scripts/build-velcro.mjs --check && vite build",
-    "velcro": "node scripts/gen-velcro.mjs && node scripts/build-velcro.mjs",
+    "build": "tsc --noEmit && node scripts/build-wasm.mjs --check && vite build",
+    "velcro": "node scripts/gen-velcro.mjs && node scripts/build-wasm.mjs velcro",
+    "space": "node scripts/build-wasm.mjs space",
     "preview": "vite preview",
     "tauri": "tauri"
   },

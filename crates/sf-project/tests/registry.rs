@@ -142,7 +142,8 @@ fn unknown_type_falls_back_to_first_schema() {
 #[test]
 fn default_params_mirrors_defaults_for() {
     let d: std::collections::BTreeMap<_, _> = default_params(fx_params("reverb")).collect();
-    assert_eq!(d.len(), 2);
+    assert_eq!(d.len(), 32);
+    assert_eq!(d["mode"], 0.0, "a new reverb starts as Classic");
     assert_eq!(d["size"], 2.2);
     assert_eq!(d["mix"], 0.3);
 

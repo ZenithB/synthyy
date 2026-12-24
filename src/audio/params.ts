@@ -3,7 +3,7 @@
 // paramId format "dest|fxId|pkey" matches the engine's resolveTarget addressing.
 
 import { trackById, masterFx, meta } from '../state/doc'
-import { instSchema, fxSchema, mixSpec, LFO_PARAMS, ParamSpec, normFromSpec } from './schema'
+import { instSchema, fxSchema, fxTargets, mixSpec, LFO_PARAMS, ParamSpec, normFromSpec } from './schema'
 import * as Y from 'yjs'
 
 export type AutoTarget = { key: string; label: string }
@@ -34,7 +34,7 @@ export function autoTargets(trackId: string | null): AutoTarget[] {
       out.push({ key: `inst||${p.key}`, label: `Inst · ${p.label}` }))
   }
   ;(t.get('fx') as any).forEach((f: any) => {
-    fxSchema(f.get('type')).params.filter((p: any) => !p.steps).forEach((p: any) =>
+    fxTargets(f.get('type'), f.get('params')).forEach((p: any) =>
       out.push({ key: `fx|${f.get('id')}|${p.key}`, label: `${fxSchema(f.get('type')).label} · ${p.label}` }))
   })
   // Each LFO's rate (Hz) is automatable too (only bites on a free-running LFO).

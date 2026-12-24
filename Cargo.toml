@@ -9,6 +9,7 @@ members = [
   "crates/sf-io",
   "crates/sf-project",
   "crates/sf-render",
+  "crates/space-wasm",
   "crates/velcro-wasm",
   "src-tauri",
 ]

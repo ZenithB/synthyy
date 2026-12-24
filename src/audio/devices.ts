@@ -590,6 +590,90 @@ export function loadVelcroModule(): Promise<void> {
   return velcroLoading
 }
 
+// Reverb (docs/REVERB.md): Classic is the original Tone.Reverb, untouched. Any
+// other Type runs the shared Rust DSP (public/space.wasm) in the sf-space
+// worklet, created on first use; without it the device stays on Classic.
+let spaceModule: WebAssembly.Module | null = null
+let spaceLoading: Promise<void> | null = null
+export function loadSpaceModule(): Promise<void> {
+  spaceLoading ??= fetch('/space.wasm')
+    .then(r => r.arrayBuffer()).then(b => WebAssembly.compile(b)).then(m => { spaceModule = m })
+    .catch(e => { spaceLoading = null; console.error('Reverb engine failed to load', e) })
+  return spaceLoading
+}
+const pcm = (b: AudioBuffer) => ({ l: b.getChannelData(0).slice(), r: b.numberOfChannels > 1 ? b.getChannelData(1).slice() : null, sr: b.sampleRate })
+
+class ReverbDevice extends Tone.ToneAudioNode {
+  readonly name = 'ReverbDevice'
+  readonly input = new Tone.Gain(1)
+  readonly output = new Tone.Gain(1)
+  private classic: Tone.Reverb | null = null
+  private worklet: AudioWorkletNode | null = null
+  private p: Record<string, number>
+  private regen: ReturnType<typeof setTimeout> | null = null
+  private offline: boolean
+  constructor(p: Record<string, number>, private sample?: AudioBuffer) {
+    super()
+    this.p = { size: 2.2, mix: 0.3, ...p }
+    this.offline = !!this.context.rawContext?.constructor?.name?.includes('Offline')
+    this.route()
+    if (!this.offline) rateFns.add(this.tempo)
+  }
+  private tempo = () => this.worklet?.port.postMessage({ bpm: rateBpm })
+  private route() {
+    const want = Math.round(this.p.mode ?? 0) !== 0
+    if (want && !this.worklet && spaceModule) {
+      try {
+        this.worklet = this.context.createAudioWorkletNode('sf-space', {
+          numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+          channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers',
+          processorOptions: { module: spaceModule, init: this.p, bpm: rateBpm, offline: this.offline, sample: this.sample ? pcm(this.sample) : null },
+        }) as unknown as AudioWorkletNode
+        trackOffline(this.worklet)
+        Tone.connect(this.worklet as unknown as Tone.ToneAudioNode, this.output)
+        Tone.connect(this.input, this.worklet as unknown as Tone.ToneAudioNode)
+      } catch (e) { console.warn('Reverb worklet could not start', e); this.worklet = null }
+    }
+    if (want && this.worklet) {
+      if (this.classic) { this.classic.dispose(); this.classic = null }
+      return
+    }
+    if (this.worklet) {
+      this.worklet.port.postMessage({ end: 1 })
+      try { this.input.disconnect(this.worklet as unknown as Tone.ToneAudioNode) } catch { /* ok */ }
+      try { this.worklet.disconnect() } catch { /* ok */ }
+      this.worklet = null
+    }
+    if (!this.classic) {
+      this.classic = new Tone.Reverb({ decay: this.p.size, preDelay: 0.02, wet: this.p.mix })
+      this.classic.generate().catch(() => {})
+      this.input.connect(this.classic)
+      this.classic.connect(this.output)
+    }
+  }
+  setParam(k: string, v: number) {
+    this.p[k] = v
+    // offline, the clock runs ahead of the render: stamp changes with their time
+    this.worklet?.port.postMessage({ k, v, t: this.offline ? this.context.currentTime : 0 })
+    if (k === 'mode') this.route()
+    else if (this.classic && k === 'mix') this.classic.wet.value = v
+    else if (this.classic && k === 'size') {
+      this.classic.decay = v
+      if (this.regen) clearTimeout(this.regen)
+      this.regen = setTimeout(() => { this.regen = null; this.classic?.generate().catch(() => {}) }, 150)
+    }
+  }
+  dispose() {
+    super.dispose()
+    rateFns.delete(this.tempo)
+    if (this.regen) clearTimeout(this.regen)
+    this.classic?.dispose()
+    try { this.worklet?.port.postMessage({ end: 1 }); this.worklet?.disconnect() } catch { /* ok */ }
+    this.input.dispose(); this.output.dispose()
+    return this
+  }
+}
+
 function makeVelcro(p: Record<string, number>, buffers?: Map<number, AudioBuffer>, data?: Record<string, string>): Inst {
   const out = new Tone.Gain(1)
   const ctx = Tone.getContext()
@@ -1093,7 +1177,7 @@ function fxWorkletNode(name: string, init: Record<string, number>): AudioWorklet
   } catch { return null }
 }
 
-export function makeEffect(type: string, p: Record<string, number>): Fx {
+export function makeEffect(type: string, p: Record<string, number>, sample?: AudioBuffer): Fx {
   switch (type) {
     case 'eq': {
       const node = new Tone.EQ3({ low: p.low, mid: p.mid, high: p.high })
@@ -1135,20 +1219,8 @@ export function makeEffect(type: string, p: Record<string, number>): Fx {
       }
     }
     case 'reverb': {
-      const node = new Tone.Reverb({ decay: p.size, preDelay: 0.02, wet: p.mix })
-      node.generate().catch(() => {})
-      let regen: ReturnType<typeof setTimeout> | null = null
-      return {
-        node,
-        set: (k, v) => {
-          if (k === 'size') {
-            node.decay = v
-            if (regen) clearTimeout(regen)
-            regen = setTimeout(() => node.generate().catch(() => {}), 150)
-          } else node.wet.value = v
-        },
-        dispose: () => node.dispose(),
-      }
+      const node = new ReverbDevice(p, sample)
+      return { node, set: (k, v) => node.setParam(k, v), dispose: () => node.dispose() }
     }
     case 'plate': {
       const node = new PlateVerb(p)

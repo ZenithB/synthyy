@@ -20,7 +20,7 @@ import {
   hasRoutedPads, soloAudible, hasForeignEnv, envToJSON, EnvJSON,
 } from '../state/doc'
 import { vspec } from './velcro/params'
-import { makeInstrument, makeEffect, setRateBpm, fxNeutral, Inst, Fx, kitbashBuffers, loadVelcroModule } from './devices'
+import { makeInstrument, makeEffect, setRateBpm, fxNeutral, Inst, Fx, kitbashBuffers, loadVelcroModule, loadSpaceModule } from './devices'
 import { instSchema, fxSchema, lfoShapeValue, LFO_DIV_TICKS, LFO_PARAMS, mixSpec, midiFxSchema, valueFromSpec, ParamSpec, NoteEnv } from './schema'
 import { getSampleBuffer, onSampleReady } from './samples'
 import { clipAudioBuffer, configureAudioPlayer, audioFieldsFromMap, audioRate } from './audioclip'
@@ -434,6 +434,7 @@ class Engine implements EngineApi {
   private kitbashWorkletReady: Promise<void> | null = null
   private driveWorkletReady: Promise<void> | null = null
   private velcroWorkletReady: Promise<void> | null = null
+  private spaceWorkletReady: Promise<void> | null = null
   private async ensureMbWorklet() {
     try {
       const ctx = Tone.getContext().rawContext as AudioContext
@@ -449,6 +450,7 @@ class Engine implements EngineApi {
       if (!this.kitbashWorkletReady) this.kitbashWorkletReady = ctx.audioWorklet.addModule('/sf-kitbash.js')
       if (!this.driveWorkletReady) this.driveWorkletReady = ctx.audioWorklet.addModule('/sf-drive.js')
       if (!this.velcroWorkletReady) this.velcroWorkletReady = Promise.all([ctx.audioWorklet.addModule('/sf-velcro.js'), loadVelcroModule()]).then(() => {})
+      if (!this.spaceWorkletReady) this.spaceWorkletReady = Promise.all([ctx.audioWorklet.addModule('/sf-space.js'), loadSpaceModule()]).then(() => {})
       await this.mbWorkletReady
       await this.fxWorkletReady
       await this.gateWorkletReady
@@ -458,6 +460,7 @@ class Engine implements EngineApi {
       await this.kitbashWorkletReady
       await this.driveWorkletReady
       await this.velcroWorkletReady
+      await this.spaceWorkletReady
     } catch { /* best-effort; devices degrade to passthrough/Tone if unavailable */ }
   }
 
@@ -591,7 +594,10 @@ class Engine implements EngineApi {
     returns.observeDeep(this.onReturnsDeep)
     onSampleReady(id => {
       // a sample finished loading/decoding → rebuild any sampler OR drum pad using it
+      const inFx = (l?: Y.Array<Y.Map<any>>) => !!l?.toArray().some(f => f.get('sampleId') === id)
+      if (inFx(masterFx)) this.scheduleMasterFxRebuild()
       tracks.forEach(t => {
+        if (inFx(t.get('fx'))) this.scheduleRebuildTrack(t.get('id'))
         const it = t.get('inst') as Y.Map<any> | undefined
         if (!it) return
         const ity = it.get('type')
@@ -1071,7 +1077,7 @@ class Engine implements EngineApi {
       const params = (f.get('params') as Y.Map<number>).toJSON()
       fx.push({
         id: f.get('id'), type,
-        fx: makeEffect(type, params),
+        fx: makeEffect(type, params, f.get('sampleId') ? getSampleBuffer(f.get('sampleId')) : undefined),
         // per-device output level (pre-meter) + its level meter (Tone.Volume
         // preserves stereo; Tone.Channel/Panner would downmix)
         out: new Tone.Volume(f.get('out') ?? 0),
@@ -1574,7 +1580,7 @@ class Engine implements EngineApi {
       if (!f.get('on')) return
       this.builtMasterFx.push({
         id: f.get('id'), type: f.get('type'),
-        fx: makeEffect(f.get('type'), (f.get('params') as Y.Map<number>).toJSON()),
+        fx: makeEffect(f.get('type'), (f.get('params') as Y.Map<number>).toJSON(), f.get('sampleId') ? getSampleBuffer(f.get('sampleId')) : undefined),
         out: new Tone.Volume(f.get('out') ?? 0),
         meter: new Tone.Meter({ smoothing: 0.8 }),
         bypassed: false,
@@ -2683,8 +2689,9 @@ class Engine implements EngineApi {
   private duckTriggers = new Map<string, { fx: Fx; pitch: number }[]>()
   private rebuildDuckTriggers() {
     this.duckTriggers.clear()
-    const wire = (fxMap: Y.Map<any>, dev: Fx | undefined) => {
-      if (fxMap.get('type') !== 'duck' || !dev) return
+    // no map = the effect was just deleted and its rebuild is still pending
+    const wire = (fxMap: Y.Map<any> | undefined, dev: Fx | undefined) => {
+      if (!fxMap || fxMap.get('type') !== 'duck' || !dev) return
       const src = (fxMap.get('srcTrack') as string) || ''
       dev.set('srcOn', src && fxMap.get('on') ? 1 : 0)
       if (!src || !fxMap.get('on')) return
@@ -2696,7 +2703,7 @@ class Engine implements EngineApi {
     for (const rec of this.built.values()) {
       const t = trackById(rec.id)
       if (!t) continue
-      for (const bf of rec.fx) { if (!bf.bypassed) wire(this.findFxMap(t, bf.id)!, bf.fx) }
+      for (const bf of rec.fx) { if (!bf.bypassed) wire(this.findFxMap(t, bf.id), bf.fx) }
     }
     masterFx.forEach(m => {
       const bf = this.builtMasterFx.find(f => f.id === m.get('id'))

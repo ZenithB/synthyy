@@ -19,6 +19,12 @@ pub trait EffectDsp: Send {
         [0.0; 3]
     }
     fn reset(&mut self) {}
+    /// Load/clear the device's audio file (Reverb: an impulse response).
+    /// Control path only.
+    fn set_sample(&mut self, _buf: Option<std::sync::Arc<crate::sample::SampleBuf>>) {}
+    /// Control path, once, after the saved params (and sample) are set: may
+    /// allocate and finish slow preparation before the audio thread gets it.
+    fn settle(&mut self) {}
 }
 
 pub trait InstrumentDsp: Send {

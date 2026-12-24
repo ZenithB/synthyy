@@ -53,6 +53,35 @@ fn launched(f: &Fixture) -> Engine {
     e
 }
 
+/// Every reverb type, with settings moving (each move rebuilds an impulse in
+/// the background) and a jump to a type whose memory is not there.
+#[test]
+fn reverb_types_never_allocate() {
+    use sf_dsp::traits::EffectDsp;
+    for mode in 0..=7 {
+        let mut d = sf_dsp::fx::reverb::ReverbDevice::new();
+        d.prepare(SR);
+        d.set_param("mode", mode as f32);
+        d.settle();
+        let (mut l, mut r) = ([0.1f32; PULL], [0.1f32; PULL]);
+        for i in 0..1600 {
+            assert_no_alloc::assert_no_alloc(|| {
+                if i % 200 == 0 {
+                    d.set_param("size", 1.0 + i as f32 * 0.002);
+                    d.set_param("plate", (i / 200) as f32);
+                }
+                if i == 1200 {
+                    d.set_param("mode", ((mode + 4) % 8) as f32);
+                }
+                d.process(&mut l, &mut r);
+            });
+            assert!(l.iter().all(|v| v.is_finite()));
+            l = [0.1; PULL];
+            r = [0.1; PULL];
+        }
+    }
+}
+
 fn pull_guarded(e: &mut Engine, secs: f32, pull: usize) -> f32 {
     let mut l = vec![0.0f32; pull];
     let mut r = vec![0.0f32; pull];

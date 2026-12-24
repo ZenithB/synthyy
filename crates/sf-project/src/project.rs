@@ -145,6 +145,11 @@ pub struct FxJSON {
     /// Pad index within a drum track, -1 = any note on the track.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_num_opt")]
     pub src_pitch: Option<f64>,
+    /// Loaded audio file (reverb: impulse response).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_name: Option<String>,
 }
 
 /// Modulation target address: `{ dest, fxId, pkey }`.

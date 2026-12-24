@@ -652,9 +652,39 @@ static FX_DELAY: [ParamSpec; 3] = [
     ParamSpec { key: "mix", label: "Mix", min: 0.0, max: 1.0, def: 0.35, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
 ];
 
-static FX_REVERB: [ParamSpec; 2] = [
-    ParamSpec { key: "size", label: "Size", min: 0.2, max: 10.0, def: 2.2, curve: Curve::Exp, int: false, steps: None, rate_switch: false },
+static FX_REVERB: [ParamSpec; 32] = [
+    ParamSpec { key: "size", label: "Decay", min: 0.2, max: 10.0, def: 2.2, curve: Curve::Exp, int: false, steps: None, rate_switch: false },
     ParamSpec { key: "mix", label: "Mix", min: 0.0, max: 1.0, def: 0.3, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "mode", label: "Type", min: 0.0, max: 7.0, def: 0.0, curve: Curve::Linear, int: true, steps: Some(&["Classic", "Room", "Hall", "Nebula", "Plate", "Chamber", "Real space", "Impulse file"]), rate_switch: false },
+    ParamSpec { key: "plate", label: "Plate", min: 0.0, max: 3.0, def: 0.0, curve: Curve::Linear, int: true, steps: Some(&["Bright steel", "Warm steel", "Tight steel", "Dark steel"]), rate_switch: false },
+    ParamSpec { key: "chamber", label: "Chamber", min: 0.0, max: 2.0, def: 0.0, curve: Curve::Linear, int: true, steps: Some(&["Tiled", "Mirrored", "Stone"]), rate_switch: false },
+    ParamSpec { key: "place", label: "Space", min: 0.0, max: 8.0, def: 2.0, curve: Curve::Linear, int: true, steps: Some(&["Studio", "Drum room", "Concert hall", "Cathedral", "Stairwell", "Tunnel", "Water tank", "Open air", "Spring tank"]), rate_switch: false },
+    ParamSpec { key: "space", label: "Size", min: 0.0, max: 1.0, def: 0.5, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "pre", label: "PreDelay", min: 0.0005, max: 2.0, def: 0.02, curve: Curve::Exp, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "preSync", label: "Pre Sync", min: 0.0, max: 12.0, def: 0.0, curve: Curve::Linear, int: true, steps: Some(&["Free", "1/64", "1/32T", "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/8D", "1/4", "1/4D", "1/2", "1 bar"]), rate_switch: false },
+    ParamSpec { key: "preFb", label: "Feedback", min: 0.0, max: 1.0, def: 0.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "wow", label: "Tape Wow", min: 0.0, max: 1.0, def: 0.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "drive", label: "Drive", min: 0.0, max: 1.0, def: 0.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "verb", label: "Reverb Amt", min: 0.0, max: 1.0, def: 1.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "loCut", label: "Low Cut", min: 20.0, max: 6400.0, def: 20.0, curve: Curve::Exp, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "hiCut", label: "High Cut", min: 500.0, max: 20000.0, def: 20000.0, curve: Curve::Exp, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "diff", label: "Diffusion", min: 0.0, max: 1.0, def: 0.7, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "dens", label: "Density", min: 0.0, max: 1.0, def: 1.0, curve: Curve::Linear, int: true, steps: Some(&["Sparse", "Dense"]), rate_switch: false },
+    ParamSpec { key: "early", label: "Early/Late", min: 0.0, max: 1.0, def: 0.5, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "dampType", label: "Damping", min: 0.0, max: 7.0, def: 0.0, curve: Curve::Linear, int: true, steps: Some(&["Air", "Curtains", "Carpet", "Plate damper", "Bass trap", "Both ends", "Hollow", "Hard walls"]), rate_switch: false },
+    ParamSpec { key: "damp", label: "Damp", min: 0.0, max: 1.0, def: 0.3, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "dampHz", label: "Damp Freq", min: 150.0, max: 16000.0, def: 5000.0, curve: Curve::Exp, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "bass", label: "Bass Decay", min: 0.25, max: 2.5, def: 1.0, curve: Curve::Exp, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "mod", label: "Mod", min: 0.0, max: 1.0, def: 0.2, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "rate", label: "Mod Rate", min: 0.05, max: 8.0, def: 0.5, curve: Curve::Exp, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "treble", label: "Treble", min: -12.0, max: 12.0, def: 0.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "width", label: "Width", min: 0.0, max: 2.0, def: 1.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "duck", label: "Duck", min: 0.0, max: 1.0, def: 0.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "freeze", label: "Freeze", min: 0.0, max: 1.0, def: 0.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
+    ParamSpec { key: "mic", label: "Mics", min: 0.0, max: 2.0, def: 1.0, curve: Curve::Linear, int: true, steps: Some(&["Close", "Middle", "Far wall"]), rate_switch: false },
+    ParamSpec { key: "spk", label: "Speaker", min: 0.0, max: 1.0, def: 0.0, curve: Curve::Linear, int: true, steps: Some(&["Full range", "Horn"]), rate_switch: false },
+    ParamSpec { key: "rev", label: "Reverse", min: 0.0, max: 1.0, def: 0.0, curve: Curve::Linear, int: true, steps: Some(&["Off", "On"]), rate_switch: false },
+    ParamSpec { key: "len", label: "Length", min: 0.25, max: 1.5, def: 1.0, curve: Curve::Linear, int: false, steps: None, rate_switch: false },
 ];
 
 static FX_PLATE: [ParamSpec; 4] = [

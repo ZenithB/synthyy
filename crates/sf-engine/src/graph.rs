@@ -708,6 +708,7 @@ fn build_fx_chain(
     fx_json: &[sf_project::project::FxJSON],
     sample_rate: f32,
     gr_counter: &mut usize,
+    bank: &SampleBank,
 ) -> BuildFx {
     let mut slots = Vec::new();
     let mut ducks = Vec::new();
@@ -722,6 +723,13 @@ fn build_fx_chain(
         for (k, v) in &f.params {
             dev.set_param(k, *v as f32);
         }
+        let sample = f.sample_id.as_ref().and_then(|sid| bank.get(sid));
+        if let Some(b) = sample {
+            dev.set_sample(Some(Arc::clone(b)));
+        }
+        dev.settle();
+        // a reverb's type decides which buffers it owns: never carry one over
+        let kind = if f.r#type == "reverb" { f.params.get("mode").copied().unwrap_or(0.0) as i64 } else { 0 };
         if f.r#type == "duck" {
             let src = f.src_track.clone().unwrap_or_default();
             dev.set_param("srcOn", if src.is_empty() { 0.0 } else { 1.0 });
@@ -735,7 +743,10 @@ fn build_fx_chain(
         }
         slots.push(FxSlot {
             dev,
-            sig: sig_of(&format!("{:?}|{}|{:?}|{:?}", f.id, f.r#type, f.src_track, f.src_pitch), &[]),
+            sig: sig_of(
+                &format!("{:?}|{}|{:?}|{:?}|{kind}", f.id, f.r#type, f.src_track, f.src_pitch),
+                &sample.map(|b| Arc::as_ptr(b) as usize).into_iter().collect::<Vec<_>>(),
+            ),
             vals: fx_params(&f.r#type).iter().map(|sp| f.params.get(sp.key).map(|v| *v as f32)).collect(),
             out: snapped(db_to_lin(f.out.unwrap_or(0.0) as f32)),
             params: fx_params(&f.r#type),
@@ -915,7 +926,7 @@ pub fn build_graph_full(
             );
         }
 
-        let built = build_fx_chain(&t.fx, sample_rate, &mut gr_counter);
+        let built = build_fx_chain(&t.fx, sample_rate, &mut gr_counter, bank);
         for (src, slot, pitch) in built.ducks {
             duck_raw.push((src, DuckTarget::Track { track: ti, fx: slot }, pitch));
         }
@@ -1196,6 +1207,7 @@ pub fn build_graph_full(
                 for (k, v) in &r.params {
                     dev.set_param(k, *v as f32);
                 }
+                dev.settle();
                 Some(ReturnNode {
                     dev,
                     gain: snapped(db_to_lin(r.gain as f32)),
@@ -1209,7 +1221,7 @@ pub fn build_graph_full(
     };
 
     // master fx chain + resolver entries
-    let master_built = build_fx_chain(project.master_fx.as_deref().unwrap_or(&[]), sample_rate, &mut gr_counter);
+    let master_built = build_fx_chain(project.master_fx.as_deref().unwrap_or(&[]), sample_rate, &mut gr_counter, bank);
     for (src, slot, pitch) in master_built.ducks {
         duck_raw.push((src, DuckTarget::Master { fx: slot }, pitch));
     }
